@@ -2,11 +2,24 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Bell, BellOff, BellRing, CheckCircle2, MessageCircle, X } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  BellRing,
+  CheckCircle2,
+  Mail,
+  MessageCircle,
+  X,
+} from 'lucide-react';
 import { useJagaBarang } from '@/context/JagaBarangContext';
 import { formatTanggalIndo } from '@/lib/format';
 import { buildWhatsAppReminderUrl } from '@/lib/maintenance';
-import { getReminderMessage, REMINDER_LABELS, ReminderMilestone } from '@/lib/reminders';
+import {
+  buildEmailReminderUrl,
+  getReminderMessage,
+  REMINDER_LABELS,
+  ReminderMilestone,
+} from '@/lib/reminders';
 
 const MILESTONE_STYLES: Record<ReminderMilestone, string> = {
   terlambat: 'bg-rose-100 text-rose-700',
@@ -23,11 +36,11 @@ export function ReminderBellButton({ className = '' }: { className?: string }) {
     <button
       type="button"
       onClick={openReminderPanel}
-      title="Pengingat perawatan"
+      title="Pengingat perawatan (H-7, H-3, Hari-H)"
       aria-label={`Pengingat perawatan (${reminders.length})`}
       className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 ${className}`}
     >
-      <Bell className="h-4.5 w-4.5 h-[18px] w-[18px]" />
+      <Bell className="h-[18px] w-[18px]" />
       {reminders.length > 0 && (
         <span
           className={`absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
@@ -47,12 +60,18 @@ export function ReminderPanel() {
     closeReminderPanel,
     reminders,
     household,
+    currentUser,
     notificationPermission,
     requestNotificationPermission,
     openCompleteModal,
   } = useJagaBarang();
 
   if (!isReminderPanelOpen) return null;
+
+  const emailUrl =
+    reminders.length > 0 && currentUser?.email
+      ? buildEmailReminderUrl(reminders, currentUser.email, household.name)
+      : null;
 
   return (
     <div
@@ -77,8 +96,8 @@ export function ReminderPanel() {
           </button>
         </div>
 
-        {/* Status notifikasi browser */}
-        <div className="border-b border-slate-100 px-5 py-3">
+        {/* Status notifikasi browser & opsi kirim pengingat via email */}
+        <div className="space-y-2 border-b border-slate-100 px-5 py-3">
           {notificationPermission === 'granted' ? (
             <div className="flex items-center gap-2 text-xs font-medium text-teal-800">
               <BellRing className="h-4 w-4 text-teal-600" />
@@ -104,6 +123,16 @@ export function ReminderPanel() {
               Aktifkan Notifikasi Browser
             </button>
           )}
+
+          {emailUrl && (
+            <a
+              href={emailUrl}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              <Mail className="h-3.5 w-3.5 text-slate-500" />
+              Kirim Ringkasan Pengingat ke Email
+            </a>
+          )}
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
@@ -112,7 +141,7 @@ export function ReminderPanel() {
               <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
               <p className="mt-2 text-sm font-semibold text-slate-800">Tidak ada pengingat</p>
               <p className="mt-1 text-xs text-slate-500">
-                Semua jadwal masih lebih dari 7 hari lagi.
+                Semua jadwal masih berada dalam status Aman.
               </p>
             </div>
           ) : (

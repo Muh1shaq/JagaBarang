@@ -2,7 +2,7 @@ import { Asset, MaintenanceSchedule } from '@/types';
 import { formatTanggalIndo, getTodayIso } from '@/lib/format';
 import { diffInDays } from '@/lib/maintenance';
 
-/** Titik pengingat sesuai PRD 4.6: H-7, H-3, Hari-H (+ Terlambat) */
+/** Titik pengingat sesuai PRD 4.6: H-7, H-3, Hari-H (+ Terlambat & pengingat kustom) */
 export type ReminderMilestone = 'terlambat' | 'hari_h' | 'h3' | 'h7';
 
 export const REMINDER_LABELS: Record<ReminderMilestone, string> = {
@@ -22,11 +22,15 @@ export interface ReminderItem {
 
 export type NotificationPermissionState = NotificationPermission | 'unsupported';
 
-export function getReminderMilestone(daysUntil: number): ReminderMilestone | null {
+export function getReminderMilestone(
+  daysUntil: number,
+  reminderDaysBefore = 7
+): ReminderMilestone | null {
+  const windowDays = Math.max(7, Number(reminderDaysBefore) || 7);
   if (daysUntil < 0) return 'terlambat';
   if (daysUntil === 0) return 'hari_h';
   if (daysUntil <= 3) return 'h3';
-  if (daysUntil <= 7) return 'h7';
+  if (daysUntil <= windowDays) return 'h7';
   return null;
 }
 
@@ -40,7 +44,7 @@ export function getActiveReminders(
   for (const schedule of schedules) {
     if (!schedule.isActive) continue;
     const daysUntil = diffInDays(schedule.nextDueDate, todayIso);
-    const milestone = getReminderMilestone(daysUntil);
+    const milestone = getReminderMilestone(daysUntil, schedule.reminderDaysBefore);
     if (!milestone) continue;
     items.push({
       key: `${schedule.id}:${schedule.nextDueDate}:${milestone}`,
@@ -64,7 +68,7 @@ export function getReminderMessage(item: ReminderItem): { title: string; body: s
         body: `${name} — sudah lewat ${Math.abs(item.daysUntil)} hari dari jatuh tempo (${due}).`,
       };
     case 'hari_h':
-      return { title: `Hari ini: ${t}`, body: `${name} jatuh tempo hari ini (${due}).` };
+      return { title: `Hari-H: ${t}`, body: `${name} jatuh tempo hari ini (${due}).` };
     case 'h3':
       return {
         title: `H-3: ${t}`,
@@ -76,6 +80,33 @@ export function getReminderMessage(item: ReminderItem): { title: string; body: s
         body: `${name} jatuh tempo ${item.daysUntil} hari lagi (${due}).`,
       };
   }
+}
+
+/**
+ * Tautan pengingat email opsional (PRD 4.6) untuk dikirim ke email anggota keluarga.
+ */
+export function buildEmailReminderUrl(
+  items: ReminderItem[],
+  recipientEmail: string,
+  householdName?: string
+): string {
+  const subject = `[Jaga Barang] Pengingat Perawatan — ${householdName || 'Rumah Tangga'}`;
+  const lines = [
+    `Halo,`,
+    '',
+    `Berikut daftar pengingat perawatan aset di ${householdName || 'Jaga Barang'}:`,
+    '',
+    ...items.map((item, idx) => {
+      const assetName = item.asset?.name ?? 'Aset';
+      const loc = item.asset?.locationOrPlate ? ` (${item.asset.locationOrPlate})` : '';
+      return `${idx + 1}. [${REMINDER_LABELS[item.milestone]}] ${item.schedule.title} — ${assetName}${loc} (Jatuh tempo: ${formatTanggalIndo(item.schedule.nextDueDate)})`;
+    }),
+    '',
+    'Jangan lupa tandai selesai di aplikasi Jaga Barang setelah dikerjakan.',
+  ];
+  return `mailto:${encodeURIComponent(recipientEmail)}?subject=${encodeURIComponent(
+    subject
+  )}&body=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 export function getNotificationPermission(): NotificationPermissionState {
@@ -108,7 +139,6 @@ export async function dispatchBrowserNotifications(items: ReminderItem[]): Promi
   const fresh = items.filter((i) => !sentSet.has(i.key));
   if (fresh.length === 0) return;
 
-  // Tandai terkirim lebih dulu agar tidak dobel saat efek berjalan dua kali
   const next = [...sent.filter((k) => activeKeys.has(k)), ...fresh.map((i) => i.key)];
   window.localStorage.setItem(SENT_KEY, JSON.stringify(next));
 

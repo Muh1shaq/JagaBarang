@@ -1,15 +1,19 @@
-# Jaga Barang — Pengingat Perawatan Rumah & Kendaraan
+# Jaga Barang — Pengingat Perawatan Rumah & Kendaraan (MVP v1.0)
 
-**Jaga Barang** adalah aplikasi web MVP (*mobile-first*) berbahasa Indonesia untuk membantu keluarga atau penghuni rumah (1–10 orang) mengelola aset **Rumah** dan **Kendaraan**, menjadwalkan perawatan berkala, menyimpan foto kartu garansi/nota servis, serta membagikan pengingat ke WhatsApp.
+**Jaga Barang** adalah aplikasi web *mobile-first* berbahasa Indonesia untuk membantu individu dan keluarga kecil (1–10 orang) mencatat aset rumah tangga dan kendaraan, menjadwalkan perawatan berkala, menyimpan bukti garansi/nota servis, serta menerima pengingat sebelum jadwal perawatan atau masa berlaku dokumen terlewat.
 
-## Fitur Utama (MVP)
+## Fitur Utama (Sesuai PRD v1.0)
 
-- **Beranda (Dashboard Prioritas):** 4 kartu KPI (*Terlambat*, *Segera ≤ 7 Hari*, *Total Aset*, *Biaya Bulan Ini*), daftar perawatan prioritas berurut otomatis, filter cepat, tombol **Tandai Selesai** (*auto-reschedule*), dan **Bagikan ke WhatsApp**.
-- **Katalog & Detail Aset (`/aset` & `/aset/[id]`):** Khusus kategori **Rumah** dan **Kendaraan** lengkap dengan status sisa masa garansi, unggah foto barang/kartu garansi, jadwal kustom, dan tab riwayat servis + total biaya kumulatif.
-- **Template Perawatan Cepat:** Tambah aset beserta jadwal rekomendasi khas Indonesia (Cuci AC, Kuras Toren, Ganti Oli Motor/Mobil, Pajak STNK Tahunan & 5 Tahunan) dalam 1–2 klik.
-- **Jadwal & Riwayat Pengeluaran (`/jadwal`):** Pencarian dan filter status jadwal rutin + perbandingan pengeluaran kategori **Rumah vs Kendaraan**.
-- **Ruang Keluarga (`/keluarga`):** Kelola nama rumah tangga, salin kode/tautan undangan, kirim undangan ke WhatsApp, dan kelola anggota (maksimal 10 orang).
-- **Mode Penyimpanan Ganda (`localStorage` + Siap Supabase):** Langsung berjalan tanpa konfigurasi server dengan data awal (*seed*) realistis Indonesia, dan otomatis terhubung ke Supabase jika variabel environment diisi.
+- **Akun & Onboarding Cepat (`/masuk` & `/mulai`):** Daftar/Masuk → Buat Ruang Rumah Tangga (atau Mode Personal 1 orang / gabung dengan Kode Undangan) → Pilih 1–3 contoh aset dari Template Cepat → Langsung masuk ke Beranda dengan jadwal aktif.
+- **Katalog Aset Rumah & Kendaraan (`/aset` & `/aset/[id]`):**
+  - **Rumah:** Elektronik, Air & Plumbing, Listrik, Bangunan; lokasi ruangan, masa garansi, foto barang/kartu garansi.
+  - **Kendaraan:** Motor, Mobil, Sepeda; nomor polisi, tahun produksi, odometer terakhir, masa berlaku Pajak STNK Tahunan & 5 Tahunan, foto dokumen/stiker servis.
+  - Mendukung tambah, ubah, **arsipkan/pulihkan**, dan hapus aset.
+- **Template Perawatan Cepat Khas Indonesia:** Cuci AC (3 bln), Kuras Toren Air (6 bln), Ganti Filter Air (3 bln), Bersihkan Tabung Mesin Cuci (6 bln), Cek Pompa Air (6 bln), Ganti Oli Motor (2 bln), Servis CVT/Rantai (6 bln), Ganti Oli Mobil (6 bln), Pajak STNK Tahunan (12 bln), dan Pajak 5 Tahunan/Ganti Plat (60 bln).
+- **Dashboard Status & Prioritas (`/`):** Kartu ringkasan *Terlambat*, *Segera (H-7)*, *Total Aset*, dan *Estimasi Biaya Bulan Ini*, daftar prioritas berwarna (*Merah/Kuning/Hijau*), serta filter cepat.
+- **Tandai Selesai & Riwayat Servis (`/jadwal`):** Form biaya (Rp), tanggal pengerjaan, teknisi/bengkel, catatan, unggah foto nota, *auto-reschedule* otomatis, serta rekap pengeluaran per aset maupun kategori Rumah vs Kendaraan.
+- **Pengingat H-7, H-3, Hari-H & Bagikan ke WhatsApp:** Panel pengingat aplikasi + notifikasi browser, ringkasan email opsional, serta tombol bagikan ke WhatsApp per jadwal maupun seluruh daftar mendesak sekaligus.
+- **Kolaborasi Ruang Rumah Tangga (`/keluarga`):** Kode & tautan undangan (maks. 10 anggota).
 
 ## Cara Menjalankan Proyek
 
@@ -17,15 +21,13 @@
    ```bash
    npm install
    ```
-
 2. Jalankan server pengembangan:
    ```bash
    npm run dev
    ```
+3. Buka `http://localhost:3000` di browser (dapat langsung mendaftar akun baru atau menekan tombol **Coba Langsung dengan Data Contoh Keluarga** pada mode lokal).
 
-3. Buka `http://localhost:3000` di browser.
+## Menghubungkan ke Supabase (PostgreSQL + Auth + Storage + RLS)
 
-## Menghubungkan ke Supabase (Opsional)
-
-1. Salin `.env.example` menjadi `.env.local` lalu isi `NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-2. Jalankan skrip SQL di `supabase/schema.sql` pada SQL Editor proyek Supabase Anda.
+1. Salin `.env.example` menjadi `.env.local`, lalu isi `NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+2. Jalankan seluruh skrip SQL di `supabase/schema.sql` pada SQL Editor proyek Supabase Anda.

@@ -6,16 +6,22 @@ import {
   Camera,
   Check,
   CheckSquare,
+  FileCheck2,
   Home,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { useJagaBarang } from '@/context/JagaBarangContext';
-import { AssetCategory } from '@/types';
+import { AssetCategory, NewScheduleInput } from '@/types';
 import {
+  getDefaultTemplateIds,
   getTemplatesByCategory,
+  getTemplatesForAsset,
   HOME_SUBCATEGORIES,
+  isMotorVehicle,
+  TPL_TAX_ANNUAL,
+  TPL_TAX_FIVE_YEAR,
   VEHICLE_SUBCATEGORIES,
 } from '@/data/templates';
 import {
@@ -23,14 +29,17 @@ import {
   formatInterval,
   getTodayIso,
 } from '@/lib/format';
-import { calculateNextDueDate } from '@/lib/maintenance';
+import { calculateNextDueDate, findTaxSchedule } from '@/lib/maintenance';
 
 export function AssetFormModal() {
   const {
     assetModalState,
     closeAssetModal,
+    schedules,
     createAssetWithSchedules,
     updateAsset,
+    addSchedule,
+    updateSchedule,
     showToast,
   } = useJagaBarang();
 
@@ -41,7 +50,10 @@ export function AssetFormModal() {
   const [name, setName] = useState('');
   const [brandModel, setBrandModel] = useState('');
   const [locationOrPlate, setLocationOrPlate] = useState('');
+  const [productionYearInput, setProductionYearInput] = useState('');
   const [odometerInput, setOdometerInput] = useState('');
+  const [annualTaxDue, setAnnualTaxDue] = useState('');
+  const [fiveYearTaxDue, setFiveYearTaxDue] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [warrantyExpiry, setWarrantyExpiry] = useState('');
   const [notes, setNotes] = useState('');
@@ -66,9 +78,19 @@ export function AssetFormModal() {
       setName(editingAsset.name);
       setBrandModel(editingAsset.brandModel);
       setLocationOrPlate(editingAsset.locationOrPlate);
-      setOdometerInput(
-        editingAsset.odometerKm ? String(editingAsset.odometerKm) : ''
+      setProductionYearInput(
+        editingAsset.productionYear ? String(editingAsset.productionYear) : ''
       );
+      setOdometerInput(
+        typeof editingAsset.odometerKm === 'number'
+          ? String(editingAsset.odometerKm)
+          : ''
+      );
+      const existingAnnual = findTaxSchedule(schedules, editingAsset.id, 'annual');
+      const existingFive = findTaxSchedule(schedules, editingAsset.id, 'five');
+      setAnnualTaxDue(existingAnnual?.nextDueDate || '');
+      setFiveYearTaxDue(existingFive?.nextDueDate || '');
+
       setPurchaseDate(editingAsset.purchaseDate || '');
       setWarrantyExpiry(editingAsset.warrantyExpiry || '');
       setNotes(editingAsset.notes || '');
@@ -82,12 +104,15 @@ export function AssetFormModal() {
       setName('');
       setBrandModel('');
       setLocationOrPlate('');
+      setProductionYearInput('');
       setOdometerInput('');
+      setAnnualTaxDue('');
+      setFiveYearTaxDue('');
       setPurchaseDate('');
       setWarrantyExpiry('');
       setNotes('');
       setImageUrl(undefined);
-      setSelectedTemplateIds(['tpl-home-cuci-ac']);
+      setSelectedTemplateIds(getDefaultTemplateIds('home', 'Elektronik'));
 
       const defaults: Record<string, string> = {};
       for (const tpl of [
@@ -102,33 +127,25 @@ export function AssetFormModal() {
       }
       setCustomDueDates(defaults);
     }
-  }, [isOpen, editingAsset]);
+  }, [isOpen, editingAsset, schedules]);
 
   if (!isOpen) return null;
 
+  const isMotor = category === 'vehicle' && isMotorVehicle(subCategory);
+
   const handleCategorySwitch = (nextCat: AssetCategory) => {
     setCategory(nextCat);
-    if (nextCat === 'home') {
-      setSubCategory('Elektronik');
-      if (!editingAsset) {
-        setSelectedTemplateIds(['tpl-home-cuci-ac']);
-      }
-    } else {
-      setSubCategory('Motor');
-      if (!editingAsset) {
-        setSelectedTemplateIds(['tpl-veh-oli-motor', 'tpl-veh-pajak-tahunan']);
-      }
+    const nextSub = nextCat === 'home' ? 'Elektronik' : 'Motor';
+    setSubCategory(nextSub);
+    if (!editingAsset) {
+      setSelectedTemplateIds(getDefaultTemplateIds(nextCat, nextSub));
     }
   };
 
-  const handleVehicleTypeChange = (vehType: string) => {
-    setSubCategory(vehType);
+  const handleSubCategoryChange = (nextSub: string) => {
+    setSubCategory(nextSub);
     if (!editingAsset) {
-      if (vehType === 'Motor') {
-        setSelectedTemplateIds(['tpl-veh-oli-motor', 'tpl-veh-pajak-tahunan']);
-      } else {
-        setSelectedTemplateIds(['tpl-veh-oli-mobil', 'tpl-veh-pajak-tahunan']);
-      }
+      setSelectedTemplateIds(getDefaultTemplateIds(category, nextSub));
     }
   };
 
@@ -151,7 +168,7 @@ export function AssetFormModal() {
     }
   };
 
-  const availableTemplates = getTemplatesByCategory(category);
+  const availableTemplates = getTemplatesForAsset(category, subCategory);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,6 +179,11 @@ export function AssetFormModal() {
 
     setIsSubmitting(true);
     try {
+      const parsedYear =
+        category === 'vehicle' && productionYearInput.trim()
+          ? Number(productionYearInput)
+          : undefined;
+
       const assetPayload = {
         category,
         subCategory,
@@ -170,8 +192,12 @@ export function AssetFormModal() {
         locationOrPlate: locationOrPlate.trim(),
         purchaseDate,
         warrantyExpiry,
+        productionYear:
+          parsedYear && parsedYear >= 1950 && parsedYear <= 2100
+            ? Math.round(parsedYear)
+            : undefined,
         odometerKm:
-          category === 'vehicle' && odometerInput.trim()
+          isMotor && odometerInput.trim()
             ? Math.max(0, Math.round(Number(odometerInput)))
             : undefined,
         imageUrl,
@@ -180,16 +206,92 @@ export function AssetFormModal() {
 
       if (editingAsset) {
         await updateAsset(editingAsset.id, assetPayload);
+
+        // Sinkronisasi tanggal masa berlaku Pajak STNK Tahunan & 5 Tahunan (PRD 4.2)
+        if (isMotor) {
+          const existingAnnual = findTaxSchedule(
+            schedules,
+            editingAsset.id,
+            'annual'
+          );
+          if (annualTaxDue) {
+            if (existingAnnual) {
+              if (existingAnnual.nextDueDate !== annualTaxDue) {
+                await updateSchedule(
+                  existingAnnual.id,
+                  { nextDueDate: annualTaxDue },
+                  true
+                );
+              }
+            } else {
+              await addSchedule(
+                editingAsset.id,
+                {
+                  title: 'Pajak STNK Tahunan',
+                  intervalValue: 12,
+                  intervalUnit: 'months',
+                  nextDueDate: annualTaxDue,
+                  reminderDaysBefore: 7,
+                  isActive: true,
+                },
+                true
+              );
+            }
+          }
+
+          const existingFive = findTaxSchedule(
+            schedules,
+            editingAsset.id,
+            'five'
+          );
+          if (fiveYearTaxDue) {
+            if (existingFive) {
+              if (existingFive.nextDueDate !== fiveYearTaxDue) {
+                await updateSchedule(
+                  existingFive.id,
+                  { nextDueDate: fiveYearTaxDue },
+                  true
+                );
+              }
+            } else {
+              await addSchedule(
+                editingAsset.id,
+                {
+                  title: 'Pajak 5 Tahunan/Ganti Plat',
+                  intervalValue: 60,
+                  intervalUnit: 'months',
+                  nextDueDate: fiveYearTaxDue,
+                  reminderDaysBefore: 7,
+                  isActive: true,
+                },
+                true
+              );
+            }
+          }
+        }
       } else {
         const today = getTodayIso();
-        const schedulesToCreate = availableTemplates
-          .filter((tpl) => selectedTemplateIds.includes(tpl.id))
+        const effectiveIds = new Set(selectedTemplateIds);
+        const dueOverrides = { ...customDueDates };
+
+        if (isMotor && annualTaxDue) {
+          effectiveIds.add(TPL_TAX_ANNUAL);
+          dueOverrides[TPL_TAX_ANNUAL] = annualTaxDue;
+        }
+        if (isMotor && fiveYearTaxDue) {
+          effectiveIds.add(TPL_TAX_FIVE_YEAR);
+          dueOverrides[TPL_TAX_FIVE_YEAR] = fiveYearTaxDue;
+        }
+
+        const allCategoryTemplates = getTemplatesByCategory(category);
+        const schedulesToCreate: NewScheduleInput[] = allCategoryTemplates
+          .filter((tpl) => effectiveIds.has(tpl.id))
           .map((tpl) => ({
             title: tpl.title,
             intervalValue: tpl.intervalValue,
             intervalUnit: tpl.intervalUnit,
             nextDueDate:
-              customDueDates[tpl.id] ||
+              dueOverrides[tpl.id] ||
               calculateNextDueDate(today, tpl.intervalValue, tpl.intervalUnit),
             reminderDaysBefore: tpl.reminderDaysBefore,
             isActive: true,
@@ -198,10 +300,8 @@ export function AssetFormModal() {
         await createAssetWithSchedules(assetPayload, schedulesToCreate);
       }
       closeAssetModal();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Gagal menyimpan data aset.';
-      showToast(msg, 'error');
+    } catch {
+      // Pesan error sudah ditampilkan oleh context
     } finally {
       setIsSubmitting(false);
     }
@@ -224,7 +324,7 @@ export function AssetFormModal() {
             </h2>
             <p className="text-xs text-slate-500">
               {editingAsset
-                ? 'Perbarui detail barang, garansi, atau foto dokumentasi'
+                ? 'Perbarui detail barang, garansi, pajak STNK, atau dokumentasi'
                 : 'Catat aset Rumah atau Kendaraan beserta jadwal perawatannya'}
             </p>
           </div>
@@ -265,7 +365,7 @@ export function AssetFormModal() {
                 <div>
                   <div className="text-sm font-bold">Rumah</div>
                   <div className="text-[11px] text-slate-500">
-                    AC, toren, pompa, listrik
+                    Elektronik, air, listrik, bangunan
                   </div>
                 </div>
               </button>
@@ -291,7 +391,7 @@ export function AssetFormModal() {
                 <div>
                   <div className="text-sm font-bold">Kendaraan</div>
                   <div className="text-[11px] text-slate-500">
-                    Motor & mobil keluarga
+                    Motor, mobil, sepeda
                   </div>
                 </div>
               </button>
@@ -307,7 +407,7 @@ export function AssetFormModal() {
               {category === 'home' ? (
                 <select
                   value={subCategory}
-                  onChange={(e) => setSubCategory(e.target.value)}
+                  onChange={(e) => handleSubCategoryChange(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                 >
                   {HOME_SUBCATEGORIES.map((sub) => (
@@ -317,13 +417,13 @@ export function AssetFormModal() {
                   ))}
                 </select>
               ) : (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {VEHICLE_SUBCATEGORIES.map((veh) => (
                     <button
                       key={veh}
                       type="button"
-                      onClick={() => handleVehicleTypeChange(veh)}
-                      className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${
+                      onClick={() => handleSubCategoryChange(veh)}
+                      className={`rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition sm:text-sm ${
                         subCategory === veh
                           ? 'border-teal-600 bg-teal-50 text-teal-800'
                           : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
@@ -346,6 +446,8 @@ export function AssetFormModal() {
                 placeholder={
                   category === 'home'
                     ? 'Mis. AC Kamar Utama / Toren Air'
+                    : subCategory === 'Sepeda'
+                    ? 'Mis. Sepeda Lipat Polygon'
                     : 'Mis. Honda Vario 160 / Toyota Avanza'
                 }
                 value={name}
@@ -355,18 +457,18 @@ export function AssetFormModal() {
             </div>
           </div>
 
-          {/* Merek/Tipe & Field Khusus Kategori */}
+          {/* Merek/Model & Lokasi / Plat Nomor */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Merek / Tipe
+                Merek / Model
               </label>
               <input
                 type="text"
                 placeholder={
                   category === 'home'
                     ? 'Mis. Daikin Inverter 1 PK'
-                    : 'Mis. Vario 160 CBS 2024'
+                    : 'Mis. Vario 160 CBS'
                 }
                 value={brandModel}
                 onChange={(e) => setBrandModel(e.target.value)}
@@ -378,14 +480,18 @@ export function AssetFormModal() {
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                 {category === 'home'
                   ? 'Lokasi Ruangan'
-                  : 'Nomor Polisi (Opsional)'}
+                  : isMotor
+                  ? 'Nomor Polisi (Opsional)'
+                  : 'Lokasi Penyimpanan (Opsional)'}
               </label>
               <input
                 type="text"
                 placeholder={
                   category === 'home'
                     ? 'Mis. Kamar Utama, Dapur, Atap'
-                    : 'Mis. B 4512 KJT'
+                    : isMotor
+                    ? 'Mis. B 4512 KJT'
+                    : 'Mis. Garasi Depan'
                 }
                 value={locationOrPlate}
                 onChange={(e) => setLocationOrPlate(e.target.value)}
@@ -394,20 +500,102 @@ export function AssetFormModal() {
             </div>
           </div>
 
-          {/* Odometer Khusus Kendaraan */}
+          {/* Field Khusus Kendaraan (PRD 4.2): Tahun Produksi, Odometer, Masa Berlaku Pajak STNK */}
           {category === 'vehicle' && (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Odometer Terakhir (km)
-              </label>
-              <input
-                type="number"
-                min={0}
-                placeholder="Contoh: 12450"
-                value={odometerInput}
-                onChange={(e) => setOdometerInput(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 sm:max-w-xs"
-              />
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Tahun Produksi (Opsional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1970}
+                    max={2100}
+                    placeholder="Contoh: 2024"
+                    value={productionYearInput}
+                    onChange={(e) => setProductionYearInput(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                {isMotor && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Odometer Terakhir (km)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Contoh: 12450"
+                      value={odometerInput}
+                      onChange={(e) => setOdometerInput(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {isMotor && (
+                <div>
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <FileCheck2 className="h-3.5 w-3.5 text-teal-700" />
+                    Masa Berlaku Pajak STNK (Otomatis Terjadwal)
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Pajak STNK Tahunan
+                      </label>
+                      <input
+                        type="date"
+                        value={annualTaxDue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAnnualTaxDue(val);
+                          if (!editingAsset && val) {
+                            setSelectedTemplateIds((prev) =>
+                              prev.includes(TPL_TAX_ANNUAL)
+                                ? prev
+                                : [...prev, TPL_TAX_ANNUAL]
+                            );
+                            setCustomDueDates((prev) => ({
+                              ...prev,
+                              [TPL_TAX_ANNUAL]: val,
+                            }));
+                          }
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Pajak 5 Tahunan & Ganti Plat
+                      </label>
+                      <input
+                        type="date"
+                        value={fiveYearTaxDue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFiveYearTaxDue(val);
+                          if (!editingAsset && val) {
+                            setSelectedTemplateIds((prev) =>
+                              prev.includes(TPL_TAX_FIVE_YEAR)
+                                ? prev
+                                : [...prev, TPL_TAX_FIVE_YEAR]
+                            );
+                            setCustomDueDates((prev) => ({
+                              ...prev,
+                              [TPL_TAX_FIVE_YEAR]: val,
+                            }));
+                          }
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -437,10 +625,12 @@ export function AssetFormModal() {
             </div>
           </div>
 
-          {/* Foto Aset / Kartu Garansi */}
+          {/* Foto Aset / Kartu Garansi / Dokumen */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Foto Aset / Kartu Garansi (Opsional)
+              {category === 'home'
+                ? 'Foto Barang / Kartu Garansi (Opsional)'
+                : 'Foto Kendaraan / Dokumen / Stiker Servis (Opsional)'}
             </label>
             {imageUrl ? (
               <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
@@ -461,7 +651,11 @@ export function AssetFormModal() {
             ) : (
               <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-4 text-xs font-medium text-slate-600 transition hover:border-teal-500 hover:bg-teal-50/40 hover:text-teal-800">
                 <Camera className="h-4 w-4 text-slate-400" />
-                <span>Unggah Foto Barang atau Kartu Garansi (JPG/PNG)</span>
+                <span>
+                  {category === 'home'
+                    ? 'Unggah Foto Barang atau Kartu Garansi (JPG/PNG)'
+                    : 'Unggah Foto Dokumen, Kartu Garansi, atau Stiker Servis'}
+                </span>
                 <input
                   type="file"
                   accept="image/*"
@@ -479,7 +673,7 @@ export function AssetFormModal() {
             </label>
             <textarea
               rows={2}
-              placeholder="Mis. Kontak teknisi langganan, kode oli mesin, atau letak penyimpanan buku garansi."
+              placeholder="Mis. Kontak teknisi langganan, spesifikasi oli mesin, atau letak penyimpanan kartu garansi."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
@@ -487,14 +681,14 @@ export function AssetFormModal() {
           </div>
 
           {/* Template Perawatan Cepat (Muncul saat tambah aset baru) */}
-          {!editingAsset && (
+          {!editingAsset && availableTemplates.length > 0 && (
             <div className="rounded-2xl border border-teal-200/80 bg-teal-50/40 p-4">
               <div className="mb-3 flex items-start gap-2">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
                     Template Perawatan Cepat (Rekomendasi{' '}
-                    {category === 'home' ? 'Rumah' : 'Kendaraan'})
+                    {category === 'home' ? 'Rumah' : subCategory})
                   </h3>
                   <p className="text-xs text-slate-600">
                     Centang jadwal rutin yang ingin langsung diaktifkan untuk
@@ -549,12 +743,15 @@ export function AssetFormModal() {
                             <input
                               type="date"
                               value={customDueDates[tpl.id] || ''}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const val = e.target.value;
                                 setCustomDueDates((prev) => ({
                                   ...prev,
-                                  [tpl.id]: e.target.value,
-                                }))
-                              }
+                                  [tpl.id]: val,
+                                }));
+                                if (tpl.id === TPL_TAX_ANNUAL) setAnnualTaxDue(val);
+                                if (tpl.id === TPL_TAX_FIVE_YEAR) setFiveYearTaxDue(val);
+                              }}
                               className="rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
                             />
                           </div>

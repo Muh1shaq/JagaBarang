@@ -2,6 +2,7 @@
 
 import React from 'react';
 import {
+  Archive,
   Bike,
   Car,
   Droplets,
@@ -92,6 +93,15 @@ export function WarrantyBadge({ warrantyExpiry }: { warrantyExpiry?: string }) {
   );
 }
 
+export function ArchivedBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+      <Archive className="h-3 w-3" />
+      Diarsipkan
+    </span>
+  );
+}
+
 export function AssetCategoryIcon({
   category,
   subCategory,
@@ -118,6 +128,7 @@ export function AssetCategoryIcon({
   if (
     lower.includes('toren') ||
     lower.includes('air') ||
+    lower.includes('plumbing') ||
     lower.includes('pompa') ||
     lower.includes('cuci')
   ) {

@@ -5,7 +5,9 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowRight,
+  BellRing,
   Clock,
+  MessageCircle,
   Package,
   Plus,
   Receipt,
@@ -20,12 +22,14 @@ import {
   getTodayIso,
 } from '@/lib/format';
 import {
-  getCurrentMonthCost,
+  buildWhatsAppUrgentListUrl,
+  getMonthCostEstimate,
   getScheduleStatus,
   sortSchedulesByPriority,
 } from '@/lib/maintenance';
 import { ScheduleCard } from '@/components/ScheduleCard';
 import { AssetCategoryIcon, WarrantyBadge } from '@/components/StatusBadge';
+import { REMINDER_LABELS } from '@/lib/reminders';
 
 type QuickFilter = 'all' | 'home' | 'vehicle' | 'urgent';
 
@@ -33,8 +37,13 @@ export default function DashboardPage() {
   const {
     household,
     assets,
+    allAssets,
     schedules,
+    activeSchedules,
     logs,
+    reminders,
+    resolveUserName,
+    openReminderPanel,
     openCompleteModal,
     openQuickTemplateModal,
     openAddAssetModal,
@@ -43,21 +52,35 @@ export default function DashboardPage() {
   const [activeFilter, setActiveFilter] = useState<QuickFilter>('all');
   const todayIso = getTodayIso();
 
-  const assetMap = useMemo(() => {
-    const map = new Map(assets.map((a) => [a.id, a]));
-    return map;
-  }, [assets]);
+  const assetMap = useMemo(
+    () => new Map(assets.map((a) => [a.id, a])),
+    [assets]
+  );
 
-  const activeSchedules = useMemo(
-    () => sortSchedulesByPriority(schedules.filter((s) => s.isActive)),
-    [schedules]
+  const allAssetMap = useMemo(
+    () => new Map(allAssets.map((a) => [a.id, a])),
+    [allAssets]
+  );
+
+  const sortedSchedules = useMemo(
+    () => sortSchedulesByPriority(activeSchedules),
+    [activeSchedules]
+  );
+
+  const urgentSchedules = useMemo(
+    () =>
+      sortedSchedules.filter((sch) => {
+        const st = getScheduleStatus(sch.nextDueDate, todayIso);
+        return st.urgency === 'overdue' || st.urgency === 'due_soon';
+      }),
+    [sortedSchedules, todayIso]
   );
 
   const kpi = useMemo(() => {
     let overdueCount = 0;
     let dueSoonCount = 0;
 
-    for (const sch of activeSchedules) {
+    for (const sch of sortedSchedules) {
       const status = getScheduleStatus(sch.nextDueDate, todayIso);
       if (status.urgency === 'overdue') overdueCount++;
       else if (status.urgency === 'due_soon') dueSoonCount++;
@@ -65,7 +88,7 @@ export default function DashboardPage() {
 
     const homeAssets = assets.filter((a) => a.category === 'home').length;
     const vehicleAssets = assets.filter((a) => a.category === 'vehicle').length;
-    const monthCost = getCurrentMonthCost(logs, todayIso);
+    const monthEstimate = getMonthCostEstimate(logs, sortedSchedules, todayIso);
 
     return {
       overdueCount,
@@ -73,12 +96,12 @@ export default function DashboardPage() {
       totalAssets: assets.length,
       homeAssets,
       vehicleAssets,
-      monthCost,
+      monthEstimate,
     };
-  }, [activeSchedules, assets, logs, todayIso]);
+  }, [sortedSchedules, assets, logs, todayIso]);
 
   const filteredSchedules = useMemo(() => {
-    return activeSchedules.filter((sch) => {
+    return sortedSchedules.filter((sch) => {
       const asset = assetMap.get(sch.assetId);
       if (activeFilter === 'home') return asset?.category === 'home';
       if (activeFilter === 'vehicle') return asset?.category === 'vehicle';
@@ -88,7 +111,18 @@ export default function DashboardPage() {
       }
       return true;
     });
-  }, [activeSchedules, activeFilter, assetMap, todayIso]);
+  }, [sortedSchedules, activeFilter, assetMap, todayIso]);
+
+  const urgentWaUrl = useMemo(() => {
+    if (urgentSchedules.length === 0) return null;
+    return buildWhatsAppUrgentListUrl(
+      urgentSchedules.map((schedule) => ({
+        schedule,
+        asset: assetMap.get(schedule.assetId),
+      })),
+      household.name
+    );
+  }, [urgentSchedules, assetMap, household.name]);
 
   const recentLogs = useMemo(() => {
     return [...logs]
@@ -133,7 +167,51 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 4 Kartu KPI Ringkasan Status */}
+      {/* Banner Pengingat Aktif (H-7, H-3, Hari-H, Terlambat — PRD 4.6) */}
+      {reminders.length > 0 && (
+        <section className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+              <BellRing className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-amber-950 sm:text-sm">
+                <span>{reminders.length} Pengingat Perawatan Aktif</span>
+                <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                  {REMINDER_LABELS[reminders[0].milestone]}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-amber-900/90">
+                Termasuk <strong>{reminders[0].schedule.title}</strong>
+                {reminders[0].asset ? ` (${reminders[0].asset.name})` : ''}.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openReminderPanel}
+              className="rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100/50"
+            >
+              Lihat Pengingat
+            </button>
+            {urgentWaUrl && (
+              <a
+                href={urgentWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Bagikan Daftar Mendesak ke WA
+              </a>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 4 Kartu KPI Ringkasan Status (PRD 4.4) */}
       <section
         aria-label="Ringkasan Status Perawatan"
         className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
@@ -162,7 +240,7 @@ export default function DashboardPage() {
           </p>
         </button>
 
-        {/* KPI 2: Segera <= 7 Hari (Kuning/Amber) */}
+        {/* KPI 2: Segera H-7 (Kuning/Amber) */}
         <button
           type="button"
           onClick={() => setActiveFilter('urgent')}
@@ -170,7 +248,7 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-amber-800">
-              Segera (≤ 7 Hari)
+              Segera (H-7)
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
               <Clock className="h-4 w-4" />
@@ -180,7 +258,7 @@ export default function DashboardPage() {
             {kpi.dueSoonCount}
           </div>
           <p className="mt-1 text-[11px] text-slate-500 sm:text-xs">
-            Jatuh tempo minggu ini
+            Jatuh tempo ≤ 7 hari
           </p>
         </button>
 
@@ -205,29 +283,31 @@ export default function DashboardPage() {
           </p>
         </Link>
 
-        {/* KPI 4: Total Biaya Perawatan Bulan Ini */}
+        {/* KPI 4: Estimasi Total Biaya Perawatan Bulan Ini (PRD 4.4) */}
         <Link
           href="/jadwal?tab=riwayat"
           className="group rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-sm transition hover:border-teal-300 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-600">
-              Biaya Bulan Ini
+              Est. Biaya Bulan Ini
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
               <Receipt className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-2 truncate text-lg font-extrabold text-slate-900 sm:text-2xl">
-            {formatRupiah(kpi.monthCost)}
+            {formatRupiah(kpi.monthEstimate.total)}
           </div>
           <p className="mt-1 truncate text-[11px] text-slate-500 sm:text-xs">
-            {formatBulanTahunIndo(todayIso)}
+            {kpi.monthEstimate.projected > 0
+              ? `Terpakai ${formatRupiah(kpi.monthEstimate.spent)} + jadwal`
+              : formatBulanTahunIndo(todayIso)}
           </p>
         </Link>
       </section>
 
-      {/* Daftar Perawatan Prioritas */}
+      {/* Daftar Jadwal Mendatang / Prioritas */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -235,18 +315,19 @@ export default function DashboardPage() {
               Daftar Perawatan Prioritas
             </h2>
             <p className="text-xs text-slate-500">
-              Diurutkan otomatis dari yang paling mendesak untuk dikerjakan
+              Diurutkan otomatis dari yang paling mendesak (Terlambat → Segera →
+              Aman)
             </p>
           </div>
 
-          {/* Filter Cepat: Semua, Rumah, Kendaraan, Mendesak */}
+          {/* Filter Cepat: Semua, Mendesak, Rumah, Kendaraan */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
             {(
               [
                 {
                   id: 'all',
                   label: 'Semua',
-                  count: activeSchedules.length,
+                  count: sortedSchedules.length,
                 },
                 {
                   id: 'urgent',
@@ -256,14 +337,14 @@ export default function DashboardPage() {
                 {
                   id: 'home',
                   label: 'Rumah',
-                  count: activeSchedules.filter(
+                  count: sortedSchedules.filter(
                     (s) => assetMap.get(s.assetId)?.category === 'home'
                   ).length,
                 },
                 {
                   id: 'vehicle',
                   label: 'Kendaraan',
-                  count: activeSchedules.filter(
+                  count: sortedSchedules.filter(
                     (s) => assetMap.get(s.assetId)?.category === 'vehicle'
                   ).length,
                 },
@@ -435,7 +516,7 @@ export default function DashboardPage() {
           {recentLogs.length > 0 ? (
             <div className="divide-y divide-slate-100">
               {recentLogs.map((log) => {
-                const asset = assetMap.get(log.assetId);
+                const asset = allAssetMap.get(log.assetId);
                 const sch = schedules.find((s) => s.id === log.scheduleId);
                 return (
                   <div
@@ -449,7 +530,7 @@ export default function DashboardPage() {
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500">
                         {formatTanggalIndo(log.completedDate)} • Oleh{' '}
-                        {log.completedBy}
+                        {resolveUserName(log.completedBy)}
                         {log.vendorName ? ` (${log.vendorName})` : ''}
                       </div>
                     </div>

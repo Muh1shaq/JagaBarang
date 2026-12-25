@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   CalendarClock,
-  Database,
   Home,
   Loader2,
   LogOut,
@@ -66,7 +65,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     currentUser,
     household,
     activeSchedules,
-    storageMode,
     signOut,
     openQuickTemplateModal,
   } = useJagaBarang();
@@ -179,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Akun pengguna */}
-        <div className="space-y-2 border-t border-slate-100 p-4">
+        <div className="border-t border-slate-100 p-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-extrabold text-white">
               {initials(currentUser?.name ?? '')}
@@ -196,12 +194,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <LogOut className="h-4 w-4" />
             </button>
-          </div>
-          <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
-            <Database className="h-3.5 w-3.5 shrink-0 text-teal-600" />
-            <span className="truncate">
-              {storageMode === 'supabase' ? 'Terhubung ke Supabase' : 'Mode Lokal (Siap Pakai)'}
-            </span>
           </div>
         </div>
       </aside>

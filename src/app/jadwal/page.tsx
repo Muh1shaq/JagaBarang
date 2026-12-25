@@ -9,6 +9,7 @@ import {
   Eye,
   History,
   Home,
+  MessageCircle,
   Plus,
   Receipt,
   Search,
@@ -23,6 +24,7 @@ import {
   getTodayIso,
 } from '@/lib/format';
 import {
+  buildWhatsAppUrgentListUrl,
   calculateNextDueDate,
   getCurrentMonthCost,
   getScheduleStatus,
@@ -42,8 +44,11 @@ function JadwalContent() {
   const {
     household,
     assets,
+    allAssets,
     schedules,
+    activeSchedules,
     logs,
+    resolveUserName,
     openCompleteModal,
     openQuickTemplateModal,
     addSchedule,
@@ -95,10 +100,30 @@ function JadwalContent() {
     [assets]
   );
 
-  const sortedSchedules = useMemo(
-    () => sortSchedulesByPriority(schedules.filter((s) => s.isActive)),
-    [schedules]
+  const allAssetMap = useMemo(
+    () => new Map(allAssets.map((a) => [a.id, a])),
+    [allAssets]
   );
+
+  const sortedSchedules = useMemo(
+    () => sortSchedulesByPriority(activeSchedules),
+    [activeSchedules]
+  );
+
+  const urgentWaUrl = useMemo(() => {
+    const today = getTodayIso();
+    const urgent = sortedSchedules.filter(
+      (s) => getScheduleStatus(s.nextDueDate, today).urgency !== 'safe'
+    );
+    if (urgent.length === 0) return null;
+    return buildWhatsAppUrgentListUrl(
+      urgent.map((schedule) => ({
+        schedule,
+        asset: assetMap.get(schedule.assetId),
+      })),
+      household.name
+    );
+  }, [sortedSchedules, assetMap, household.name]);
 
   const statusCounts = useMemo(() => {
     const today = getTodayIso();
@@ -141,7 +166,7 @@ function JadwalContent() {
     });
   }, [sortedSchedules, assetMap, categoryFilter, statusFilter, searchQuery]);
 
-  // Ringkasan Pengeluaran Rumah vs Kendaraan
+  // Ringkasan Pengeluaran Rumah vs Kendaraan (termasuk aset yang diarsipkan)
   const expenseSummary = useMemo(() => {
     let homeTotal = 0;
     let homeCount = 0;
@@ -149,7 +174,7 @@ function JadwalContent() {
     let vehicleCount = 0;
 
     for (const log of logs) {
-      const asset = assetMap.get(log.assetId);
+      const asset = allAssetMap.get(log.assetId);
       const cost = Number(log.costIdr) || 0;
       if (asset?.category === 'vehicle') {
         vehicleTotal += cost;
@@ -176,15 +201,16 @@ function JadwalContent() {
       vehiclePct,
       thisMonthTotal,
     };
-  }, [logs, assetMap]);
+  }, [logs, allAssetMap]);
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
     return [...logs]
       .sort((a, b) => b.completedDate.localeCompare(a.completedDate))
       .filter((log) => {
-        const asset = assetMap.get(log.assetId);
+        const asset = allAssetMap.get(log.assetId);
         const sch = schedules.find((s) => s.id === log.scheduleId);
+        const userName = resolveUserName(log.completedBy);
         if (
           logCategoryFilter !== 'all' &&
           asset?.category !== logCategoryFilter
@@ -197,10 +223,10 @@ function JadwalContent() {
           (sch?.title.toLowerCase().includes(q) ?? false) ||
           (log.vendorName?.toLowerCase().includes(q) ?? false) ||
           (log.notes?.toLowerCase().includes(q) ?? false) ||
-          log.completedBy.toLowerCase().includes(q)
+          userName.toLowerCase().includes(q)
         );
       });
-  }, [logs, assetMap, schedules, logCategoryFilter, logSearch]);
+  }, [logs, allAssetMap, schedules, logCategoryFilter, logSearch, resolveUserName]);
 
   const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -232,6 +258,18 @@ function JadwalContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {urgentWaUrl && activeTab === 'jadwal' && (
+            <a
+              href={urgentWaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 sm:text-sm"
+            >
+              <MessageCircle className="h-4 w-4 text-emerald-600" />
+              Bagikan Mendesak ke WA
+            </a>
+          )}
+
           {assets.length > 0 ? (
             <button
               type="button"
@@ -295,7 +333,6 @@ function JadwalContent() {
       {/* TAB 1: JADWAL RUTIN */}
       {activeTab === 'jadwal' && (
         <div className="space-y-4">
-          {/* Form Tambah Jadwal Cepat */}
           {isAddFormOpen && assets.length > 0 && (
             <form
               onSubmit={handleCreateSchedule}
@@ -427,7 +464,6 @@ function JadwalContent() {
           {/* Baris Pencarian & Filter */}
           <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              {/* Pencarian */}
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -439,7 +475,6 @@ function JadwalContent() {
                 />
               </div>
 
-              {/* Filter Kategori */}
               <div className="inline-flex self-start rounded-xl bg-slate-100 p-1">
                 {(
                   [
@@ -480,7 +515,7 @@ function JadwalContent() {
                   },
                   {
                     id: 'due_soon',
-                    label: 'Segera (≤ 7 Hari)',
+                    label: 'Segera (H-7)',
                     activeClass: 'bg-amber-500 text-white',
                   },
                   {
@@ -572,7 +607,6 @@ function JadwalContent() {
         <div className="space-y-5">
           {/* Kartu Ringkasan Pengeluaran Rumah vs Kendaraan */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {/* Total Pengeluaran */}
             <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-500">
@@ -586,11 +620,11 @@ function JadwalContent() {
                 {formatRupiah(expenseSummary.grandTotal)}
               </div>
               <p className="mt-1 text-xs text-teal-700">
-                Bulan ini: <strong>{formatRupiah(expenseSummary.thisMonthTotal)}</strong>
+                Terpakai bulan ini:{' '}
+                <strong>{formatRupiah(expenseSummary.thisMonthTotal)}</strong>
               </p>
             </div>
 
-            {/* Pengeluaran Rumah */}
             <div className="rounded-2xl border border-teal-200/80 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-teal-800">
@@ -609,7 +643,6 @@ function JadwalContent() {
               </p>
             </div>
 
-            {/* Pengeluaran Kendaraan */}
             <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-700">
@@ -629,7 +662,6 @@ function JadwalContent() {
             </div>
           </div>
 
-          {/* Bar Proporsi Rumah vs Kendaraan */}
           {expenseSummary.grandTotal > 0 && (
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
               <div className="mb-2 flex items-center justify-between text-xs font-semibold">
@@ -694,7 +726,7 @@ function JadwalContent() {
           {filteredLogs.length > 0 ? (
             <div className="space-y-3">
               {filteredLogs.map((log) => {
-                const asset = assetMap.get(log.assetId);
+                const asset = allAssetMap.get(log.assetId);
                 const sch = schedules.find((s) => s.id === log.scheduleId);
                 return (
                   <div
@@ -722,7 +754,7 @@ function JadwalContent() {
                           )}
                           <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                             <User className="h-3.5 w-3.5 text-slate-400" />
-                            {log.completedBy}
+                            {resolveUserName(log.completedBy)}
                           </span>
                         </div>
 

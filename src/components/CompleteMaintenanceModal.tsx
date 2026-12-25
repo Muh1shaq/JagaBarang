@@ -19,6 +19,7 @@ import {
   getTodayIso,
 } from '@/lib/format';
 import { calculateNextDueDate } from '@/lib/maintenance';
+import { isMotorVehicle } from '@/data/templates';
 
 const QUICK_COST_CHIPS = [0, 50000, 85000, 150000, 300000];
 
@@ -26,7 +27,7 @@ export function CompleteMaintenanceModal() {
   const {
     activeCompleteSchedule,
     closeCompleteModal,
-    assets,
+    allAssets,
     household,
     currentUser,
     completeMaintenance,
@@ -43,8 +44,11 @@ export function CompleteMaintenanceModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const asset = activeCompleteSchedule
-    ? assets.find((a) => a.id === activeCompleteSchedule.assetId)
+    ? allAssets.find((a) => a.id === activeCompleteSchedule.assetId)
     : undefined;
+  const showOdometer = Boolean(
+    asset && asset.category === 'vehicle' && isMotorVehicle(asset.subCategory)
+  );
 
   useEffect(() => {
     if (activeCompleteSchedule) {
@@ -54,16 +58,18 @@ export function CompleteMaintenanceModal() {
       setVendorName('');
       setNotes('');
       setReceiptUrl(undefined);
-      const linkedAsset = assets.find(
+      const linkedAsset = allAssets.find(
         (a) => a.id === activeCompleteSchedule.assetId
       );
       setOdometerInput(
-        linkedAsset?.category === 'vehicle' && linkedAsset.odometerKm
+        linkedAsset?.category === 'vehicle' &&
+          isMotorVehicle(linkedAsset.subCategory) &&
+          linkedAsset.odometerKm
           ? String(linkedAsset.odometerKm)
           : ''
       );
     }
-  }, [activeCompleteSchedule, assets, household.members, currentUser]);
+  }, [activeCompleteSchedule, allAssets, household.members, currentUser]);
 
   if (!activeCompleteSchedule) return null;
 
@@ -93,7 +99,7 @@ export function CompleteMaintenanceModal() {
     setIsSubmitting(true);
     try {
       const updatedOdo =
-        asset?.category === 'vehicle' && odometerInput.trim()
+        showOdometer && odometerInput.trim()
           ? Number(odometerInput)
           : undefined;
 
@@ -249,7 +255,7 @@ export function CompleteMaintenanceModal() {
           {/* Nama Bengkel / Teknisi & Odometer jika Kendaraan */}
           <div
             className={`grid grid-cols-1 gap-4 ${
-              asset?.category === 'vehicle' ? 'sm:grid-cols-2' : ''
+              showOdometer ? 'sm:grid-cols-2' : ''
             }`}
           >
             <div>
@@ -265,7 +271,7 @@ export function CompleteMaintenanceModal() {
               />
             </div>
 
-            {asset?.category === 'vehicle' && (
+            {showOdometer && (
               <div>
                 <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-slate-700">
                   <Gauge className="h-3.5 w-3.5 text-slate-400" />
