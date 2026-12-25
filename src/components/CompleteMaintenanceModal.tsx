@@ -28,6 +28,7 @@ export function CompleteMaintenanceModal() {
     closeCompleteModal,
     assets,
     household,
+    currentUser,
     completeMaintenance,
     showToast,
   } = useJagaBarang();
@@ -49,7 +50,7 @@ export function CompleteMaintenanceModal() {
     if (activeCompleteSchedule) {
       setCompletedDate(getTodayIso());
       setCostInput('');
-      setCompletedBy(household.members[0]?.name || 'Pemilik Rumah');
+      setCompletedBy(currentUser?.id || household.members[0]?.userId || '');
       setVendorName('');
       setNotes('');
       setReceiptUrl(undefined);
@@ -62,7 +63,7 @@ export function CompleteMaintenanceModal() {
           : ''
       );
     }
-  }, [activeCompleteSchedule, assets, household.members]);
+  }, [activeCompleteSchedule, assets, household.members, currentUser]);
 
   if (!activeCompleteSchedule) return null;
 
@@ -100,17 +101,15 @@ export function CompleteMaintenanceModal() {
         scheduleId: activeCompleteSchedule.id,
         completedDate: completedDate || getTodayIso(),
         costIdr: parsedCost,
-        completedBy: completedBy || household.members[0]?.name || 'Anggota',
+        completedBy: completedBy || currentUser?.id || '',
         vendorName,
         notes,
         receiptUrl,
         updatedOdometerKm: updatedOdo,
       });
       closeCompleteModal();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Gagal menyimpan riwayat servis.';
-      showToast(msg, 'error');
+    } catch {
+      // Pesan error sudah ditampilkan oleh context
     } finally {
       setIsSubmitting(false);
     }
@@ -196,8 +195,8 @@ export function CompleteMaintenanceModal() {
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
               >
                 {household.members.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {m.name} {m.role === 'owner' ? '(Pemilik)' : ''}
+                  <option key={m.id} value={m.userId}>
+                    {m.name} {m.userId === currentUser?.id ? '(Anda)' : m.role === 'owner' ? '(Pemilik)' : ''}
                   </option>
                 ))}
               </select>

@@ -1,26 +1,26 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
-  AlertCircle,
   CalendarClock,
-  CheckCircle2,
   Database,
   Home,
-  Info,
+  Loader2,
+  LogOut,
   Package,
   ShieldCheck,
   Sparkles,
   Users,
-  X,
 } from 'lucide-react';
 import { useJagaBarang } from '@/context/JagaBarangContext';
 import { getScheduleStatus } from '@/lib/maintenance';
 import { CompleteMaintenanceModal } from '@/components/CompleteMaintenanceModal';
 import { QuickTemplateModal } from '@/components/QuickTemplateModal';
 import { AssetFormModal } from '@/components/AssetFormModal';
+import { ToastStack } from '@/components/ToastStack';
+import { ReminderBellButton, ReminderPanel } from '@/components/ReminderPanel';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Beranda', icon: Home },
@@ -29,53 +29,96 @@ const NAV_ITEMS = [
   { href: '/keluarga', label: 'Keluarga', icon: Users },
 ];
 
+const PUBLIC_ROUTES = ['/masuk', '/mulai'];
+
+export function FullScreenLoader({ text = 'Memuat Jaga Barang...' }: { text?: string }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F6F8F7]">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white">
+        <ShieldCheck className="h-7 w-7" />
+      </div>
+      <div className="flex items-center gap-2 text-sm font-medium text-slate-500">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {text}
+      </div>
+    </div>
+  );
+}
+
+function initials(name: string) {
+  return (
+    name
+      .split(' ')
+      .map((p) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'JB'
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const {
+    authStatus,
+    isDataLoaded,
+    hasHousehold,
+    currentUser,
     household,
-    schedules,
+    activeSchedules,
     storageMode,
-    toasts,
-    dismissToast,
+    signOut,
     openQuickTemplateModal,
   } = useJagaBarang();
 
-  const urgentCount = schedules.filter((s) => {
-    if (!s.isActive) return false;
-    const st = getScheduleStatus(s.nextDueDate);
-    return st.urgency === 'overdue' || st.urgency === 'due_soon';
-  }).length;
+  const isPublic = PUBLIC_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
 
-  const overdueCount = schedules.filter((s) => {
-    if (!s.isActive) return false;
-    return getScheduleStatus(s.nextDueDate).urgency === 'overdue';
-  }).length;
+  useEffect(() => {
+    if (isPublic) return;
+    if (authStatus === 'signedOut') router.replace('/masuk');
+    else if (authStatus === 'signedIn' && isDataLoaded && !hasHousehold) router.replace('/mulai');
+  }, [isPublic, authStatus, isDataLoaded, hasHousehold, router]);
 
-  const isNavActive = (href: string) => {
-    if (href === '/') return pathname === '/';
-    return pathname === href || pathname.startsWith(`${href}/`);
-  };
+  if (isPublic) {
+    return (
+      <div className="min-h-screen bg-[#F6F8F7] text-slate-900">
+        {children}
+        <ToastStack />
+      </div>
+    );
+  }
+
+  if (authStatus !== 'signedIn' || !hasHousehold) {
+    return <FullScreenLoader />;
+  }
+
+  const urgentCount = activeSchedules.filter(
+    (s) => getScheduleStatus(s.nextDueDate).urgency !== 'safe'
+  ).length;
+  const overdueCount = activeSchedules.filter(
+    (s) => getScheduleStatus(s.nextDueDate).urgency === 'overdue'
+  ).length;
+
+  const isNavActive = (href: string) =>
+    href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-slate-900">
       {/* Sidebar Desktop */}
       <aside className="hidden md:fixed md:inset-y-0 md:z-30 md:flex md:w-64 md:flex-col md:border-r md:border-slate-200/90 md:bg-white">
-        {/* Brand */}
-        <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <div>
-            <div className="text-base font-extrabold tracking-tight text-slate-900">
-              Jaga Barang
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
+              <ShieldCheck className="h-6 w-6" />
             </div>
-            <div className="text-xs font-medium text-slate-500">
-              Rumah & Kendaraan
+            <div>
+              <div className="text-base font-extrabold tracking-tight text-slate-900">Jaga Barang</div>
+              <div className="text-xs font-medium text-slate-500">Rumah & Kendaraan</div>
             </div>
           </div>
+          <ReminderBellButton />
         </div>
 
-        {/* Kartu Ruang Keluarga Aktif */}
         <div className="px-4 pt-4">
           <Link
             href="/keluarga"
@@ -84,9 +127,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Ruang Rumah Tangga
             </div>
-            <div className="mt-0.5 truncate text-sm font-bold text-slate-800">
-              {household.name}
-            </div>
+            <div className="mt-0.5 truncate text-sm font-bold text-slate-800">{household.name}</div>
             <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
               <span>{household.members.length} / 10 Anggota</span>
               <span className="font-mono text-[11px] font-semibold text-teal-700">
@@ -96,7 +137,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         </div>
 
-        {/* Tombol Cepat Template */}
         <div className="px-4 pt-3">
           <button
             type="button"
@@ -108,7 +148,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        {/* Menu Navigasi */}
         <nav className="mt-5 flex-1 space-y-1 px-3">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -118,26 +157,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                  active
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  active ? 'bg-teal-50 text-teal-800' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
                 <span className="flex items-center gap-3">
-                  <Icon
-                    className={`h-5 w-5 ${
-                      active ? 'text-teal-700' : 'text-slate-400'
-                    }`}
-                  />
+                  <Icon className={`h-5 w-5 ${active ? 'text-teal-700' : 'text-slate-400'}`} />
                   {item.label}
                 </span>
-
                 {item.href === '/jadwal' && urgentCount > 0 && (
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                      overdueCount > 0
-                        ? 'bg-rose-100 text-rose-700'
-                        : 'bg-amber-100 text-amber-800'
+                      overdueCount > 0 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
                     }`}
                   >
                     {urgentCount}
@@ -148,53 +178,64 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Status Penyimpanan */}
-        <div className="border-t border-slate-100 p-4">
+        {/* Akun pengguna */}
+        <div className="space-y-2 border-t border-slate-100 p-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-extrabold text-white">
+              {initials(currentUser?.name ?? '')}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-bold text-slate-800">{currentUser?.name}</div>
+              <div className="truncate text-[11px] text-slate-500">{currentUser?.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={signOut}
+              title="Keluar"
+              className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
           <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
             <Database className="h-3.5 w-3.5 shrink-0 text-teal-600" />
             <span className="truncate">
-              {storageMode === 'supabase'
-                ? 'Terhubung ke Supabase'
-                : 'Mode Lokal (Siap Pakai)'}
+              {storageMode === 'supabase' ? 'Terhubung ke Supabase' : 'Mode Lokal (Siap Pakai)'}
             </span>
           </div>
         </div>
       </aside>
 
       {/* Header Mobile */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 py-3 backdrop-blur md:hidden">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-4 py-3 backdrop-blur md:hidden">
+        <Link href="/" className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
             <ShieldCheck className="h-5 w-5" />
           </div>
-          <div>
-            <div className="text-sm font-extrabold leading-tight text-slate-900">
-              Jaga Barang
-            </div>
-            <div className="max-w-[160px] truncate text-[11px] font-medium text-slate-500">
-              {household.name}
-            </div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold leading-tight text-slate-900">Jaga Barang</div>
+            <div className="truncate text-[11px] font-medium text-slate-500">{household.name}</div>
           </div>
         </Link>
 
-        <button
-          type="button"
-          onClick={openQuickTemplateModal}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200 transition hover:bg-teal-100"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-teal-700" />
-          <span>Template Cepat</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <ReminderBellButton />
+          <button
+            type="button"
+            onClick={openQuickTemplateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200 transition hover:bg-teal-100"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+            <span>Template</span>
+          </button>
+        </div>
       </header>
 
-      {/* Konten Utama */}
       <div className="md:pl-64">
-        <main className="mx-auto max-w-5xl px-4 pb-28 pt-5 sm:px-6 md:pb-12 md:pt-8">
-          {children}
-        </main>
+        <main className="mx-auto max-w-5xl px-4 pb-28 pt-5 sm:px-6 md:pb-12 md:pt-8">{children}</main>
       </div>
 
-      {/* Bottom Navigation Bar (Mobile-First) */}
+      {/* Bottom Navigation (mobile) */}
       <nav
         aria-label="Navigasi Utama"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pb-safe pt-1.5 shadow-[0_-2px_10px_rgba(15,23,42,0.04)] backdrop-blur md:hidden"
@@ -208,17 +249,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={`relative flex flex-col items-center justify-center rounded-xl py-1.5 text-[11px] font-semibold transition ${
-                  active
-                    ? 'text-teal-700'
-                    : 'text-slate-500 hover:text-slate-800'
+                  active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <div className="relative">
-                  <Icon
-                    className={`h-5 w-5 ${
-                      active ? 'stroke-[2.4px] text-teal-700' : 'text-slate-400'
-                    }`}
-                  />
+                  <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4px] text-teal-700' : 'text-slate-400'}`} />
                   {item.href === '/jadwal' && urgentCount > 0 && (
                     <span
                       className={`absolute -right-2.5 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
@@ -236,39 +271,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Notifikasi Toast Ringan */}
-      <div className="pointer-events-none fixed bottom-20 right-4 z-50 flex max-w-sm flex-col gap-2 md:bottom-6 md:right-6">
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`pointer-events-auto flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg transition sm:text-sm ${
-              toast.variant === 'error'
-                ? 'border-rose-200 bg-rose-50 text-rose-800'
-                : toast.variant === 'info'
-                ? 'border-slate-200 bg-slate-900 text-white'
-                : 'border-teal-200 bg-teal-900 text-white'
-            }`}
-          >
-            {toast.variant === 'error' ? (
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-            ) : toast.variant === 'info' ? (
-              <Info className="h-4 w-4 shrink-0 text-teal-300" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-300" />
-            )}
-            <span className="flex-1">{toast.text}</span>
-            <button
-              type="button"
-              onClick={() => dismissToast(toast.id)}
-              className="opacity-70 hover:opacity-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
-      </div>
-
-      {/* Modal Global */}
+      <ToastStack />
+      <ReminderPanel />
       <CompleteMaintenanceModal />
       <QuickTemplateModal />
       <AssetFormModal />

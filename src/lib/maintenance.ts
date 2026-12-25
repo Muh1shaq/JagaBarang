@@ -253,6 +253,84 @@ export function buildWhatsAppReminderUrl(
 }
 
 /**
+ * Membuat tautan WhatsApp berisi seluruh daftar perawatan mendesak (PRD 4.6).
+ */
+export function buildWhatsAppUrgentListUrl(
+  items: { schedule: MaintenanceSchedule; asset?: Asset }[],
+  householdName?: string
+): string {
+  const header = `*Daftar Perawatan Mendesak — ${householdName || 'Jaga Barang'}*`;
+  const lines: string[] = [header, ''];
+  items.forEach(({ schedule, asset }, idx) => {
+    const status = getScheduleStatus(schedule.nextDueDate);
+    const loc = asset?.locationOrPlate ? ` (${asset.locationOrPlate})` : '';
+    lines.push(
+      `${idx + 1}. *${schedule.title}* — ${asset?.name ?? 'Aset'}${loc}`,
+      `    Jatuh tempo: ${formatTanggalIndo(schedule.nextDueDate)} _(${status.badgeText}: ${status.relativeText})_`
+    );
+  });
+  lines.push(
+    '',
+    'Yuk dibagi tugasnya, lalu tandai selesai di aplikasi *Jaga Barang* setelah dikerjakan. Terima kasih!'
+  );
+  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+/**
+ * Mencari jadwal pajak kendaraan (tahunan / 5 tahunan) milik sebuah aset.
+ */
+export function findTaxSchedule(
+  schedules: MaintenanceSchedule[],
+  assetId: string,
+  kind: 'annual' | 'five'
+): MaintenanceSchedule | undefined {
+  return schedules.find((s) => {
+    if (s.assetId !== assetId) return false;
+    const t = s.title.toLowerCase();
+    if (!t.includes('pajak')) return false;
+    const isFive = t.includes('5 tahun') || t.includes('plat');
+    return kind === 'five' ? isFive : !isFive;
+  });
+}
+
+export interface MonthCostEstimate {
+  spent: number; // biaya yang sudah dikeluarkan bulan ini
+  projected: number; // perkiraan biaya jadwal yang jatuh tempo s.d. akhir bulan
+  projectedCount: number;
+  total: number;
+}
+
+/**
+ * Estimasi total biaya perawatan bulan ini (PRD 4.4):
+ * biaya terpakai + perkiraan biaya jadwal yang jatuh tempo sampai akhir bulan
+ * (berdasarkan biaya pengerjaan terakhir masing-masing jadwal).
+ */
+export function getMonthCostEstimate(
+  logs: MaintenanceLog[],
+  activeSchedules: MaintenanceSchedule[],
+  todayIso = getTodayIso()
+): MonthCostEstimate {
+  const spent = getCurrentMonthCost(logs, todayIso);
+  const today = parseLocalDate(todayIso);
+  const endOfMonth = toIsoDateString(
+    new Date(today.getFullYear(), today.getMonth() + 1, 0)
+  );
+
+  let projected = 0;
+  let projectedCount = 0;
+  for (const s of activeSchedules) {
+    if (s.nextDueDate > endOfMonth) continue;
+    projectedCount++;
+    const last = logs
+      .filter((l) => l.scheduleId === s.id)
+      .sort((a, b) => b.completedDate.localeCompare(a.completedDate))[0];
+    projected += last ? Number(last.costIdr) || 0 : 0;
+  }
+
+  return { spent, projected, projectedCount, total: spent + projected };
+}
+
+/**
  * Membuat tautan WhatsApp untuk mengundang anggota keluarga baru.
  */
 export function buildWhatsAppInviteUrl(
@@ -261,7 +339,7 @@ export function buildWhatsAppInviteUrl(
   originUrl?: string
 ): string {
   const joinLink = originUrl
-    ? `${originUrl}/keluarga?kode=${encodeURIComponent(inviteCode)}`
+    ? `${originUrl}/mulai?kode=${encodeURIComponent(inviteCode)}`
     : `Kode: ${inviteCode}`;
 
   const lines = [

@@ -74,6 +74,8 @@ export function QuickTemplateModal() {
       );
       setCustomizingPreset(null);
       closeQuickTemplateModal();
+    } catch {
+      // Pesan error sudah ditampilkan oleh context
     } finally {
       setIsSaving(false);
     }
@@ -105,6 +107,8 @@ export function QuickTemplateModal() {
       );
       setCustomizingPreset(null);
       closeQuickTemplateModal();
+    } catch {
+      // Pesan error sudah ditampilkan oleh context
     } finally {
       setIsSaving(false);
     }
