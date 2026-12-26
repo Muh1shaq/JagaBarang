@@ -11,8 +11,26 @@ import { DataRepository } from '@/lib/repository/types';
 import { getSupabaseClient } from '@/lib/supabase';
 import { calculateNextDueDate } from '@/lib/maintenance';
 import { generateId, generateInviteCode } from '@/lib/ids';
+import {
+  completeMaintenanceSchema,
+  householdNameSchema,
+  inviteCodeSchema,
+  newAssetSchema,
+  newScheduleSchema,
+  partialAssetSchema,
+  partialScheduleSchema,
+  signInInputSchema,
+  signUpInputSchema,
+  validateOrThrow,
+} from '@/lib/security/validation';
+import { RateLimitAction } from '@/lib/security/rateLimit';
 
 const BUCKET = 'jaga-barang';
+const SIGNED_URL_EXPIRES_SECONDS = 30 * 60; // 30 menit (rentang aman 15-60 menit)
+const STORAGE_PREFIX = 'sb://';
+
+// Peta memori sementara signedUrl -> sb://path agar edit aset tidak menimpa referensi path
+const signedToRawPathMap = new Map<string, string>();
 
 function client() {
   const c = getSupabaseClient();
@@ -24,16 +42,107 @@ function check(error: { message: string } | null): void {
   if (error) throw new Error(error.message);
 }
 
-/** Unggah foto (data URL hasil kompresi) ke Supabase Storage, kembalikan URL publik */
-async function uploadIfDataUrl(value: string | undefined, folder: string) {
-  if (!value || !value.startsWith('data:')) return value;
+async function syncServerCookie(
+  userId: string | null,
+  action: 'login' | 'signup' | 'sync' = 'sync'
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!userId) {
+    await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
+    return;
+  }
+  await fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, action }),
+  }).catch(() => undefined);
+}
+
+async function enforceServerRateLimit(action: RateLimitAction): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const res = await fetch('/api/security/rate-limit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  if (res.status === 429) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(
+      data.error || 'Terlalu banyak permintaan. Silakan tunggu sebentar.'
+    );
+  }
+}
+
+function extFromMime(mime: string): string {
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+/**
+ * Mengunggah dokumen ke Private Bucket Supabase Storage di bawah folder household_id,
+ * lalu menyimpan referensi internal `sb://<household_id>/...` (BUKAN URL publik permanen).
+ */
+async function uploadToPrivateBucket(
+  value: string | undefined,
+  householdId: string,
+  subFolder: string
+): Promise<string | undefined> {
+  if (!value) return undefined;
+  if (signedToRawPathMap.has(value)) {
+    return signedToRawPathMap.get(value);
+  }
+  if (value.startsWith(STORAGE_PREFIX)) {
+    return value;
+  }
+  if (!value.startsWith('data:')) {
+    return value;
+  }
+
   const blob = await (await fetch(value)).blob();
-  const path = `${folder}/${generateId('img')}.jpg`;
+  const ext = extFromMime(blob.type);
+  const objectPath = `${householdId}/${subFolder}/${generateId('doc')}.${ext}`;
   const { error } = await client()
     .storage.from(BUCKET)
-    .upload(path, blob, { contentType: blob.type || 'image/jpeg' });
+    .upload(objectPath, blob, {
+      contentType: blob.type || 'image/jpeg',
+      upsert: false,
+    });
   check(error);
-  return client().storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  return `${STORAGE_PREFIX}${objectPath}`;
+}
+
+/**
+ * Mengubah daftar referensi `sb://...` menjadi Signed URL berdurasi singkat (30 menit).
+ */
+async function resolveSignedUrls(
+  rawUrls: Array<string | undefined>
+): Promise<Map<string, string>> {
+  const paths = Array.from(
+    new Set(
+      rawUrls
+        .filter((u): u is string => Boolean(u && u.startsWith(STORAGE_PREFIX)))
+        .map((u) => u.slice(STORAGE_PREFIX.length))
+    )
+  );
+  const resolved = new Map<string, string>();
+  if (paths.length === 0) return resolved;
+
+  const { data, error } = await client()
+    .storage.from(BUCKET)
+    .createSignedUrls(paths, SIGNED_URL_EXPIRES_SECONDS);
+
+  if (error || !data) return resolved;
+
+  for (const item of data) {
+    if (item.path && item.signedUrl) {
+      const rawRef = `${STORAGE_PREFIX}${item.path}`;
+      resolved.set(rawRef, item.signedUrl);
+      signedToRawPathMap.set(item.signedUrl, rawRef);
+    }
+  }
+  return resolved;
 }
 
 const ASSET_COLUMNS: Record<keyof NewAssetInput, string> = {
@@ -72,7 +181,8 @@ function toRow<T extends object>(
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function mapAsset(a: any): Asset {
+function mapAsset(a: any, signedMap: Map<string, string>): Asset {
+  const rawImg: string | undefined = a.image_url ?? undefined;
   return {
     id: a.id,
     householdId: a.household_id,
@@ -85,7 +195,7 @@ function mapAsset(a: any): Asset {
     warrantyExpiry: a.warranty_expiry ?? '',
     productionYear: a.production_year ?? undefined,
     odometerKm: a.odometer_km ?? undefined,
-    imageUrl: a.image_url ?? undefined,
+    imageUrl: rawImg ? signedMap.get(rawImg) ?? rawImg : undefined,
     notes: a.notes ?? undefined,
     isArchived: Boolean(a.is_archived),
   };
@@ -105,7 +215,8 @@ function mapSchedule(s: any): MaintenanceSchedule {
   };
 }
 
-function mapLog(l: any): MaintenanceLog {
+function mapLog(l: any, signedMap: Map<string, string>): MaintenanceLog {
+  const rawReceipt: string | undefined = l.receipt_url ?? undefined;
   return {
     id: l.id,
     scheduleId: l.schedule_id,
@@ -115,15 +226,11 @@ function mapLog(l: any): MaintenanceLog {
     costIdr: l.cost_idr,
     vendorName: l.vendor_name ?? undefined,
     notes: l.notes ?? undefined,
-    receiptUrl: l.receipt_url ?? undefined,
+    receiptUrl: rawReceipt ? signedMap.get(rawReceipt) ?? rawReceipt : undefined,
   };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-/**
- * Repository Supabase: PostgreSQL + Auth + Storage + Row Level Security.
- * Jalankan supabase/schema.sql terlebih dahulu.
- */
 export const supabaseRepository: DataRepository = {
   mode: 'supabase',
 
@@ -131,11 +238,23 @@ export const supabaseRepository: DataRepository = {
     const c = client();
     const { data } = await c.auth.getUser();
     const u = data.user;
-    if (!u) return null;
-    const { data: row } = await c.from('users').select('*').eq('id', u.id).maybeSingle();
+    if (!u) {
+      await syncServerCookie(null);
+      return null;
+    }
+    await syncServerCookie(u.id, 'sync');
+    const { data: row } = await c
+      .from('users')
+      .select('*')
+      .eq('id', u.id)
+      .maybeSingle();
     return {
       id: u.id,
-      name: row?.name ?? (u.user_metadata?.name as string | undefined) ?? u.email ?? 'Pengguna',
+      name:
+        row?.name ??
+        (u.user_metadata?.name as string | undefined) ??
+        u.email ??
+        'Pengguna',
       email: u.email ?? '',
       avatarUrl: row?.avatar_url ?? undefined,
       createdAt: (row?.created_at ?? u.created_at ?? '').slice(0, 10),
@@ -143,14 +262,18 @@ export const supabaseRepository: DataRepository = {
   },
 
   async signUp(name, email, password) {
+    await enforceServerRateLimit('signup');
+    const clean = validateOrThrow(signUpInputSchema, { name, email, password });
     const { data, error } = await client().auth.signUp({
-      email: email.trim(),
-      password,
-      options: { data: { name: name.trim() } },
+      email: clean.email,
+      password: clean.password,
+      options: { data: { name: clean.name } },
     });
     check(error);
     if (!data.session) {
-      throw new Error('Pendaftaran berhasil! Cek email Anda untuk konfirmasi, lalu masuk.');
+      throw new Error(
+        'Pendaftaran berhasil! Cek email Anda untuk konfirmasi, lalu masuk.'
+      );
     }
     const user = await this.getSession();
     if (!user) throw new Error('Gagal memuat akun.');
@@ -158,9 +281,11 @@ export const supabaseRepository: DataRepository = {
   },
 
   async signIn(email, password) {
+    await enforceServerRateLimit('login');
+    const clean = validateOrThrow(signInInputSchema, { email, password });
     const { error } = await client().auth.signInWithPassword({
-      email: email.trim(),
-      password,
+      email: clean.email,
+      password: clean.password,
     });
     if (error) throw new Error('Email atau kata sandi salah.');
     const user = await this.getSession();
@@ -170,6 +295,15 @@ export const supabaseRepository: DataRepository = {
 
   async signOut() {
     await client().auth.signOut();
+    await syncServerCookie(null);
+  },
+
+  async deleteAccountAndAllData() {
+    await enforceServerRateLimit('delete_account');
+    const { error } = await client().rpc('delete_my_account_and_data');
+    check(error);
+    await client().auth.signOut();
+    await syncServerCookie(null);
   },
 
   async loadHouseholdData(userId) {
@@ -185,18 +319,26 @@ export const supabaseRepository: DataRepository = {
 
     const [hhRes, membersRes, assetsRes] = await Promise.all([
       c.from('households').select('*').eq('id', householdId).single(),
-      c.from('household_members').select('*, users(name, email)').eq('household_id', householdId),
-      c.from('assets').select('*').eq('household_id', householdId).order('created_at', { ascending: false }),
+      c
+        .from('household_members')
+        .select('*, users(name, email)')
+        .eq('household_id', householdId),
+      c
+        .from('assets')
+        .select('*')
+        .eq('household_id', householdId)
+        .order('created_at', { ascending: false }),
     ]);
     check(hhRes.error);
     check(membersRes.error);
     check(assetsRes.error);
 
-    const assets = (assetsRes.data ?? []).map(mapAsset);
-    const assetIds = assets.map((a) => a.id);
+    const rawAssets = assetsRes.data ?? [];
+    const assetIds = rawAssets.map((a) => a.id as string);
 
     let schedules: MaintenanceSchedule[] = [];
-    let logs: MaintenanceLog[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let rawLogs: any[] = [];
     if (assetIds.length > 0) {
       const [schRes, logRes] = await Promise.all([
         c.from('maintenance_schedules').select('*').in('asset_id', assetIds),
@@ -205,8 +347,16 @@ export const supabaseRepository: DataRepository = {
       check(schRes.error);
       check(logRes.error);
       schedules = (schRes.data ?? []).map(mapSchedule);
-      logs = (logRes.data ?? []).map(mapLog);
+      rawLogs = logRes.data ?? [];
     }
+
+    const signedMap = await resolveSignedUrls([
+      ...rawAssets.map((a) => a.image_url as string | undefined),
+      ...rawLogs.map((l) => l.receipt_url as string | undefined),
+    ]);
+
+    const assets = rawAssets.map((a) => mapAsset(a, signedMap));
+    const logs = rawLogs.map((l) => mapLog(l, signedMap));
 
     const hh = hhRes.data;
     const members: HouseholdMember[] = (membersRes.data ?? []).map((m) => ({
@@ -223,7 +373,8 @@ export const supabaseRepository: DataRepository = {
       household: {
         id: hh.id,
         name: hh.name,
-        inviteCode: hh.invite_code,
+        inviteCode: hh.invite_code ?? '',
+        inviteExpiresAt: hh.invite_expires_at ?? undefined,
         ownerId: hh.owner_id,
         createdAt: String(hh.created_at).slice(0, 10),
         members,
@@ -235,31 +386,45 @@ export const supabaseRepository: DataRepository = {
   },
 
   async createHousehold(_userId, name) {
+    const cleanName = validateOrThrow(householdNameSchema, name);
     const { error } = await client().rpc('create_household', {
       p_id: generateId('hh'),
-      p_name: name.trim(),
+      p_name: cleanName,
       p_invite_code: generateInviteCode(),
     });
     check(error);
   },
 
   async joinHousehold(_userId, inviteCode) {
+    await enforceServerRateLimit('join_invite');
+    const cleanCode = validateOrThrow(inviteCodeSchema, inviteCode);
     const { error } = await client().rpc('join_household', {
-      p_code: inviteCode.trim().toUpperCase(),
+      p_code: cleanCode,
     });
     check(error);
   },
 
   async updateHouseholdName(householdId, name) {
-    const { error } = await client().from('households').update({ name: name.trim() }).eq('id', householdId);
+    const cleanName = validateOrThrow(householdNameSchema, name);
+    const { error } = await client()
+      .from('households')
+      .update({ name: cleanName })
+      .eq('id', householdId);
     check(error);
   },
 
   async regenerateInviteCode(householdId) {
-    const { error } = await client()
-      .from('households')
-      .update({ invite_code: generateInviteCode() })
-      .eq('id', householdId);
+    const { error } = await client().rpc('regenerate_household_invite', {
+      p_household_id: householdId,
+      p_new_code: generateInviteCode(),
+    });
+    check(error);
+  },
+
+  async revokeInviteCode(householdId) {
+    const { error } = await client().rpc('revoke_household_invite', {
+      p_household_id: householdId,
+    });
     check(error);
   },
 
@@ -268,25 +433,39 @@ export const supabaseRepository: DataRepository = {
   },
 
   async removeHouseholdMember(_householdId, memberId) {
-    const { error } = await client().from('household_members').delete().eq('id', memberId);
+    const { error } = await client()
+      .from('household_members')
+      .delete()
+      .eq('id', memberId);
     check(error);
   },
 
   async createAssetWithSchedules(householdId, input, schedules) {
+    const cleanAsset = validateOrThrow(newAssetSchema, input);
+    const cleanSchedules = schedules.map((s) =>
+      validateOrThrow(newScheduleSchema, s)
+    );
     const c = client();
     const id = generateId('ast');
-    const imageUrl = await uploadIfDataUrl(input.imageUrl, `${householdId}/aset`);
+    const storedImageRef = await uploadToPrivateBucket(
+      cleanAsset.imageUrl,
+      householdId,
+      'aset'
+    );
     const { error } = await c.from('assets').insert({
       id,
       household_id: householdId,
       is_archived: false,
-      ...toRow<NewAssetInput>({ ...input, imageUrl }, ASSET_COLUMNS),
+      ...toRow<NewAssetInput>(
+        { ...cleanAsset, imageUrl: storedImageRef },
+        ASSET_COLUMNS
+      ),
     });
     check(error);
 
-    if (schedules.length > 0) {
+    if (cleanSchedules.length > 0) {
       const { error: schErr } = await c.from('maintenance_schedules').insert(
-        schedules.map((s) => ({
+        cleanSchedules.map((s) => ({
           id: generateId('sch'),
           asset_id: id,
           ...toRow<NewScheduleInput>(s, SCHEDULE_COLUMNS),
@@ -294,15 +473,35 @@ export const supabaseRepository: DataRepository = {
       );
       check(schErr);
     }
-    return { ...input, imageUrl, id, householdId, isArchived: false };
+    return {
+      ...cleanAsset,
+      imageUrl: storedImageRef,
+      id,
+      householdId,
+      isArchived: false,
+    };
   },
 
   async updateAsset(assetId, updates) {
-    const patch = { ...updates };
+    const cleanUpdates = validateOrThrow(partialAssetSchema, updates);
+    const c = client();
+    const { data: assetRow, error: findErr } = await c
+      .from('assets')
+      .select('household_id')
+      .eq('id', assetId)
+      .single();
+    check(findErr);
+    if (!assetRow) throw new Error('Aset tidak ditemukan.');
+
+    const patch = { ...cleanUpdates };
     if ('imageUrl' in patch) {
-      patch.imageUrl = await uploadIfDataUrl(patch.imageUrl, `aset/${assetId}`);
+      patch.imageUrl = await uploadToPrivateBucket(
+        patch.imageUrl,
+        assetRow.household_id as string,
+        'aset'
+      );
     }
-    const { error } = await client()
+    const { error } = await c
       .from('assets')
       .update(toRow<NewAssetInput>(patch, ASSET_COLUMNS))
       .eq('id', assetId);
@@ -310,7 +509,10 @@ export const supabaseRepository: DataRepository = {
   },
 
   async setAssetArchived(assetId, archived) {
-    const { error } = await client().from('assets').update({ is_archived: archived }).eq('id', assetId);
+    const { error } = await client()
+      .from('assets')
+      .update({ is_archived: Boolean(archived) })
+      .eq('id', assetId);
     check(error);
   },
 
@@ -320,65 +522,84 @@ export const supabaseRepository: DataRepository = {
   },
 
   async addSchedule(assetId, input) {
-    const { error } = await client()
-      .from('maintenance_schedules')
-      .insert({ id: generateId('sch'), asset_id: assetId, ...toRow<NewScheduleInput>(input, SCHEDULE_COLUMNS) });
+    const cleanSchedule = validateOrThrow(newScheduleSchema, input);
+    const { error } = await client().from('maintenance_schedules').insert({
+      id: generateId('sch'),
+      asset_id: assetId,
+      ...toRow<NewScheduleInput>(cleanSchedule, SCHEDULE_COLUMNS),
+    });
     check(error);
   },
 
   async updateSchedule(scheduleId, updates) {
+    const cleanUpdates = validateOrThrow(partialScheduleSchema, updates);
     const { error } = await client()
       .from('maintenance_schedules')
-      .update(toRow<NewScheduleInput>(updates, SCHEDULE_COLUMNS))
+      .update(toRow<NewScheduleInput>(cleanUpdates, SCHEDULE_COLUMNS))
       .eq('id', scheduleId);
     check(error);
   },
 
   async deleteSchedule(scheduleId) {
-    const { error } = await client().from('maintenance_schedules').delete().eq('id', scheduleId);
+    const { error } = await client()
+      .from('maintenance_schedules')
+      .delete()
+      .eq('id', scheduleId);
     check(error);
   },
 
   async completeMaintenance(input) {
+    const cleanInput = validateOrThrow(completeMaintenanceSchema, input);
     const c = client();
     const { data: row, error } = await c
       .from('maintenance_schedules')
-      .select('*')
-      .eq('id', input.scheduleId)
+      .select('*, assets!inner(household_id)')
+      .eq('id', cleanInput.scheduleId)
       .single();
     check(error);
     const schedule = mapSchedule(row);
+    const householdId = row.assets.household_id as string;
 
     const nextDueDate = calculateNextDueDate(
-      input.completedDate,
+      cleanInput.completedDate,
       schedule.intervalValue,
       schedule.intervalUnit
     );
-    const receiptUrl = await uploadIfDataUrl(input.receiptUrl, `nota/${schedule.assetId}`);
+    const storedReceiptRef = await uploadToPrivateBucket(
+      cleanInput.receiptUrl,
+      householdId,
+      'nota'
+    );
 
     const { error: logErr } = await c.from('maintenance_logs').insert({
       id: generateId('log'),
       schedule_id: schedule.id,
       asset_id: schedule.assetId,
-      completed_by: input.completedBy || null,
-      completed_date: input.completedDate,
-      cost_idr: Math.max(0, Math.round(Number(input.costIdr) || 0)),
-      vendor_name: input.vendorName?.trim() || null,
-      notes: input.notes?.trim() || null,
-      receipt_url: receiptUrl ?? null,
+      completed_by: cleanInput.completedBy || null,
+      completed_date: cleanInput.completedDate,
+      cost_idr: cleanInput.costIdr,
+      vendor_name: cleanInput.vendorName ?? null,
+      notes: cleanInput.notes ?? null,
+      receipt_url: storedReceiptRef ?? null,
     });
     check(logErr);
 
     const { error: schErr } = await c
       .from('maintenance_schedules')
-      .update({ last_done_date: input.completedDate, next_due_date: nextDueDate })
+      .update({
+        last_done_date: cleanInput.completedDate,
+        next_due_date: nextDueDate,
+      })
       .eq('id', schedule.id);
     check(schErr);
 
-    if (typeof input.updatedOdometerKm === 'number' && input.updatedOdometerKm > 0) {
+    if (
+      typeof cleanInput.updatedOdometerKm === 'number' &&
+      cleanInput.updatedOdometerKm > 0
+    ) {
       const { error: odoErr } = await c
         .from('assets')
-        .update({ odometer_km: Math.round(input.updatedOdometerKm) })
+        .update({ odometer_km: Math.round(cleanInput.updatedOdometerKm) })
         .eq('id', schedule.assetId);
       check(odoErr);
     }

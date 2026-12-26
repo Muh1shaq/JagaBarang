@@ -2,17 +2,17 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  CalendarCheck2,
   Camera,
   CheckCircle2,
+  FileText,
   Gauge,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { useJagaBarang } from '@/context/JagaBarangContext';
 import {
-  compressImageToDataUrl,
   formatInterval,
   formatRupiah,
   formatTanggalIndo,
@@ -20,6 +20,11 @@ import {
 } from '@/lib/format';
 import { calculateNextDueDate } from '@/lib/maintenance';
 import { isMotorVehicle } from '@/data/templates';
+import {
+  ACCEPT_UPLOAD_ATTR,
+  isPdfDocumentUrl,
+  processSecureUpload,
+} from '@/lib/security/fileSecurity';
 
 const QUICK_COST_CHIPS = [0, 50000, 85000, 150000, 300000];
 
@@ -85,12 +90,17 @@ export function CompleteMaintenanceModal() {
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const compressed = await compressImageToDataUrl(file, 900, 0.75);
-      setReceiptUrl(compressed);
-    } catch {
-      showToast('Gagal memproses foto nota. Coba file gambar lain.', 'error');
+      const sanitizedDataUrl = await processSecureUpload(file);
+      setReceiptUrl(sanitizedDataUrl);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal memproses dokumen nota. Gunakan JPG, PNG, WebP, atau PDF (maks 5 MB).';
+      showToast(msg, 'error');
     }
   };
 
@@ -303,18 +313,25 @@ export function CompleteMaintenanceModal() {
             />
           </div>
 
-          {/* Upload Foto Nota */}
+          {/* Upload Foto / PDF Nota */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Foto Nota / Bukti Servis (Opsional)
+              Foto / PDF Nota Servis (Opsional, Maks. 5 MB)
             </label>
             {receiptUrl ? (
               <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
-                <img
-                  src={receiptUrl}
-                  alt="Preview Nota Servis"
-                  className="h-36 w-full rounded-lg object-cover"
-                />
+                {isPdfDocumentUrl(receiptUrl) ? (
+                  <div className="flex h-24 items-center justify-center gap-2 rounded-lg bg-white text-xs font-semibold text-slate-700">
+                    <FileText className="h-5 w-5 text-teal-700" />
+                    <span>Dokumen PDF Nota Terlampir (Tervalidasi)</span>
+                  </div>
+                ) : (
+                  <img
+                    src={receiptUrl}
+                    alt="Preview Nota Servis"
+                    className="h-36 w-full rounded-lg object-cover"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setReceiptUrl(undefined)}
@@ -327,15 +344,19 @@ export function CompleteMaintenanceModal() {
             ) : (
               <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-3.5 text-xs font-medium text-slate-600 transition hover:border-teal-500 hover:bg-teal-50/40 hover:text-teal-800">
                 <Camera className="h-4 w-4 text-slate-400" />
-                <span>Unggah Foto Struk / Nota Bengkel</span>
+                <span>Unggah Nota Servis (JPG, PNG, WebP, atau PDF ≤ 5 MB)</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept={ACCEPT_UPLOAD_ATTR}
                   onChange={handleReceiptChange}
                   className="hidden"
                 />
               </label>
             )}
+            <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-teal-600" />
+              Metadata lokasi GPS (EXIF) pada foto otomatis dihapus demi keamanan privasi.
+            </p>
           </div>
 
           {/* Footer */}

@@ -101,8 +101,10 @@ interface JagaBarangContextValue {
   joinHousehold: (inviteCode: string) => Promise<void>;
   updateHouseholdName: (name: string) => Promise<void>;
   regenerateInviteCode: () => Promise<void>;
+  revokeInviteCode: () => Promise<void>;
   addHouseholdMember: (name: string, email: string) => Promise<void>;
   removeHouseholdMember: (memberId: string) => Promise<void>;
+  deleteAccountAndAllData: () => Promise<void>;
 
   // Operasi aset & jadwal
   createAssetWithSchedules: (
@@ -345,9 +347,41 @@ export function JagaBarangProvider({ children }: { children: React.ReactNode }) 
   );
 
   const regenerateInviteCode = useCallback(
-    () => run(() => repository.regenerateInviteCode(householdId), 'Kode undangan baru dibuat.', 'info'),
+    () =>
+      run(
+        () => repository.regenerateInviteCode(householdId),
+        'Kode undangan kriptografis baru (berlaku 48 jam) telah dibuat.',
+        'info'
+      ),
     [run, householdId]
   );
+
+  const revokeInviteCode = useCallback(
+    () =>
+      run(
+        () => repository.revokeInviteCode(householdId),
+        'Kode undangan telah dicabut dan dinonaktifkan.',
+        'info'
+      ),
+    [run, householdId]
+  );
+
+  const deleteAccountAndAllData = useCallback(async () => {
+    try {
+      await repository.deleteAccountAndAllData();
+      setUser(null);
+      setData(null);
+      setIsDataLoaded(false);
+      setAuthStatus('signedOut');
+      showToast(
+        'Akun beserta seluruh data pribadi Anda telah dihapus permanen.',
+        'info'
+      );
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+      throw err;
+    }
+  }, [setUser, showToast]);
 
   const addHouseholdMember = useCallback(
     (name: string, email: string) =>
@@ -479,8 +513,10 @@ export function JagaBarangProvider({ children }: { children: React.ReactNode }) 
         joinHousehold,
         updateHouseholdName,
         regenerateInviteCode,
+        revokeInviteCode,
         addHouseholdMember,
         removeHouseholdMember,
+        deleteAccountAndAllData,
         createAssetWithSchedules,
         updateAsset,
         setAssetArchived,

@@ -11,7 +11,7 @@ import {
 } from '@/types';
 
 export interface StoredUser extends UserAccount {
-  passwordHash: string; // '' = akun undangan yang belum mendaftar
+  passwordHash: string;
 }
 
 export interface LocalStore {
@@ -25,8 +25,8 @@ export interface LocalStore {
 }
 
 /**
- * Kontrak repository. Diimplementasikan oleh mode lokal (localStorage)
- * dan mode Supabase (PostgreSQL + Auth + Storage).
+ * Kontrak repository dengan isolasi rumah tangga (Anti-IDOR),
+ * manajemen kode undangan berbatas waktu, dan penghapusan akun penuh (UU PDP).
  */
 export interface DataRepository {
   mode: 'local' | 'supabase';
@@ -36,6 +36,7 @@ export interface DataRepository {
   signUp(name: string, email: string, password: string): Promise<UserAccount>;
   signIn(email: string, password: string): Promise<UserAccount>;
   signOut(): Promise<void>;
+  deleteAccountAndAllData(): Promise<void>;
   startDemo?: () => Promise<UserAccount>;
   resetDemo?: () => Promise<UserAccount>;
 
@@ -45,6 +46,7 @@ export interface DataRepository {
   joinHousehold(userId: string, inviteCode: string): Promise<void>;
   updateHouseholdName(householdId: string, name: string): Promise<void>;
   regenerateInviteCode(householdId: string): Promise<void>;
+  revokeInviteCode(householdId: string): Promise<void>;
   addHouseholdMember(householdId: string, name: string, email: string): Promise<void>;
   removeHouseholdMember(householdId: string, memberId: string): Promise<void>;
 

@@ -15,7 +15,7 @@ export interface UserAccount {
   createdAt: string; // YYYY-MM-DD
 }
 
-/** Tabel `household_members` (dengan nama & email pengguna untuk tampilan) */
+/** Tabel `household_members` */
 export interface HouseholdMember {
   id: string;
   householdId: string;
@@ -30,7 +30,8 @@ export interface HouseholdMember {
 export interface Household {
   id: string;
   name: string;
-  inviteCode: string;
+  inviteCode: string; // Kosong ('') apabila dicabut oleh pemilik
+  inviteExpiresAt?: string; // ISO timestamp (default 48 jam)
   ownerId: string;
   createdAt: string; // YYYY-MM-DD
   members: HouseholdMember[]; // Maksimal 10 anggota
@@ -41,13 +42,13 @@ export interface Asset {
   id: string;
   householdId: string;
   category: AssetCategory;
-  subCategory: string; // Rumah: Elektronik, Air & Plumbing, Listrik, Bangunan | Kendaraan: Motor, Mobil, Sepeda
+  subCategory: string;
   name: string;
   brandModel: string;
-  locationOrPlate: string; // Lokasi ruangan (Rumah) atau Nomor Polisi (Kendaraan)
+  locationOrPlate: string; // Lokasi ruangan (Rumah) atau Nomor Polisi opsional (Kendaraan)
   purchaseDate: string; // YYYY-MM-DD atau ''
   warrantyExpiry: string; // YYYY-MM-DD atau ''
-  productionYear?: number; // Khusus kendaraan
+  productionYear?: number;
   odometerKm?: number;
   imageUrl?: string;
   notes?: string;

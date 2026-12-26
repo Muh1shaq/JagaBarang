@@ -28,7 +28,7 @@ const NAV_ITEMS = [
   { href: '/keluarga', label: 'Keluarga', icon: Users },
 ];
 
-const PUBLIC_ROUTES = ['/masuk', '/mulai'];
+const PUBLIC_ROUTES = ['/masuk', '/privasi'];
 
 export function FullScreenLoader({ text = 'Memuat Jaga Barang...' }: { text?: string }) {
   return (
@@ -71,13 +71,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isPublic = PUBLIC_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
 
+  const isOnboardingRoute =
+    pathname === '/mulai' || pathname.startsWith('/mulai/');
+
   useEffect(() => {
     if (isPublic) return;
-    if (authStatus === 'signedOut') router.replace('/masuk');
-    else if (authStatus === 'signedIn' && isDataLoaded && !hasHousehold) router.replace('/mulai');
-  }, [isPublic, authStatus, isDataLoaded, hasHousehold, router]);
+    if (authStatus === 'signedOut') {
+      router.replace('/masuk');
+    } else if (
+      authStatus === 'signedIn' &&
+      isDataLoaded &&
+      !hasHousehold &&
+      !isOnboardingRoute
+    ) {
+      router.replace('/mulai');
+    }
+  }, [
+    isPublic,
+    isOnboardingRoute,
+    authStatus,
+    isDataLoaded,
+    hasHousehold,
+    router,
+  ]);
 
-  if (isPublic) {
+  if (isPublic || isOnboardingRoute) {
     return (
       <div className="min-h-screen bg-[#F6F8F7] text-slate-900">
         {children}
@@ -176,8 +194,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Akun pengguna */}
-        <div className="border-t border-slate-100 p-4">
+        {/* Akun pengguna & tautan Kebijakan Privasi */}
+        <div className="space-y-2.5 border-t border-slate-100 p-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-extrabold text-white">
               {initials(currentUser?.name ?? '')}
@@ -195,6 +213,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <LogOut className="h-4 w-4" />
             </button>
           </div>
+          <Link
+            href="/privasi"
+            className="block text-center text-[11px] font-medium text-slate-400 transition hover:text-teal-700 hover:underline"
+          >
+            Kebijakan Privasi (UU PDP)
+          </Link>
         </div>
       </aside>
 

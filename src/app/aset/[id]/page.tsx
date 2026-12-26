@@ -40,12 +40,12 @@ import {
   sortSchedulesByPriority,
 } from '@/lib/maintenance';
 import { ScheduleCard } from '@/components/ScheduleCard';
-import {
-  ArchivedBadge,
+import { ArchivedBadge,
   AssetCategoryIcon,
   ScheduleStatusBadge,
   WarrantyBadge,
 } from '@/components/StatusBadge';
+import { isPdfDocumentUrl } from '@/lib/security/fileSecurity';
 import { ImagePreviewModal } from '@/components/ImagePreviewModal';
 
 export default function AssetDetailPage() {
@@ -313,7 +313,7 @@ export default function AssetDetailPage() {
               </div>
             </div>
 
-            {/* Thumbnail Foto Aset / Kartu Garansi */}
+            {/* Thumbnail Foto Aset / Kartu Garansi / PDF */}
             {asset.imageUrl ? (
               <button
                 type="button"
@@ -323,16 +323,23 @@ export default function AssetDetailPage() {
                     title: `Foto / Dokumen — ${asset.name}`,
                   })
                 }
-                className="group relative h-28 w-full shrink-0 overflow-hidden rounded-xl border border-slate-200 sm:w-44"
+                className="group relative flex h-28 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:w-44"
               >
-                <img
-                  src={asset.imageUrl}
-                  alt={asset.name}
-                  className="h-full w-full object-cover transition group-hover:scale-105"
-                />
+                {isPdfDocumentUrl(asset.imageUrl) ? (
+                  <div className="flex flex-col items-center gap-1 text-teal-700">
+                    <FileText className="h-8 w-8" />
+                    <span className="text-[11px] font-bold">Dokumen PDF</span>
+                  </div>
+                ) : (
+                  <img
+                    src={asset.imageUrl}
+                    alt={asset.name}
+                    className="h-full w-full object-cover transition group-hover:scale-105"
+                  />
+                )}
                 <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-slate-900/70 py-1 text-[11px] font-semibold text-white">
                   <Eye className="h-3.5 w-3.5" />
-                  Lihat Foto / Garansi
+                  Lihat Dokumen
                 </span>
               </button>
             ) : (

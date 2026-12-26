@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Bike,
   Calendar,
+  FileText,
   Gauge,
   Home,
   MapPin,
@@ -27,6 +28,7 @@ import {
   ScheduleStatusBadge,
   WarrantyBadge,
 } from '@/components/StatusBadge';
+import { isPdfDocumentUrl } from '@/lib/security/fileSecurity';
 
 export default function AssetsListPage() {
   const {
@@ -191,11 +193,20 @@ export default function AssetsListPage() {
                 <div>
                   {asset.imageUrl && (
                     <Link href={`/aset/${asset.id}`} className="block">
-                      <img
-                        src={asset.imageUrl}
-                        alt={asset.name}
-                        className="h-36 w-full object-cover"
-                      />
+                      {isPdfDocumentUrl(asset.imageUrl) ? (
+                        <div className="flex h-36 w-full flex-col items-center justify-center gap-1.5 border-b border-slate-100 bg-slate-50 text-teal-700">
+                          <FileText className="h-8 w-8" />
+                          <span className="text-xs font-semibold">
+                            Dokumen PDF Terlampir
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={asset.imageUrl}
+                          alt={asset.name}
+                          className="h-36 w-full object-cover"
+                        />
+                      )}
                     </Link>
                   )}
 

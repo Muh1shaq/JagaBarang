@@ -220,29 +220,24 @@ export function getCurrentMonthCost(
 }
 
 /**
- * Membuat tautan WhatsApp (https://wa.me/?text=...) berisi pesan pengingat perawatan yang rapi.
+ * Membuat tautan WhatsApp (https://wa.me/?text=...) berisi pesan pengingat perawatan.
+ * PRIVASI (UU PDP): TIDAK menyertakan nomor polisi, alamat/lokasi detail rumah,
+ * atau kode/token rahasia — hanya nama aset, tugas perawatan, dan tanggal jatuh tempo.
  */
 export function buildWhatsAppReminderUrl(
   schedule: MaintenanceSchedule,
   asset?: Asset,
-  householdName?: string
+  _householdName?: string
 ): string {
   const status = getScheduleStatus(schedule.nextDueDate);
   const assetName = asset ? asset.name : 'Aset Rumah/Kendaraan';
-  const detailLoc =
-    asset?.locationOrPlate
-      ? ` (${asset.locationOrPlate})`
-      : '';
   const dueFormatted = formatTanggalIndo(schedule.nextDueDate);
-  const header = householdName
-    ? `*Pengingat Perawatan — ${householdName}*`
-    : `*Pengingat Perawatan — Jaga Barang*`;
 
   const lines = [
-    header,
+    `*Pengingat Perawatan — Jaga Barang*`,
     '',
     `Halo! Sekadar mengingatkan jadwal perawatan berikut:`,
-    `• *Aset:* ${assetName}${detailLoc}`,
+    `• *Aset:* ${assetName}`,
     `• *Tugas:* ${schedule.title}`,
     `• *Jatuh Tempo:* ${dueFormatted} _(${status.badgeText}: ${status.relativeText})_`,
     '',
@@ -254,18 +249,17 @@ export function buildWhatsAppReminderUrl(
 
 /**
  * Membuat tautan WhatsApp berisi seluruh daftar perawatan mendesak (PRD 4.6).
+ * PRIVASI (UU PDP): Tanpa nomor polisi, alamat rumah, atau token rahasia.
  */
 export function buildWhatsAppUrgentListUrl(
   items: { schedule: MaintenanceSchedule; asset?: Asset }[],
-  householdName?: string
+  _householdName?: string
 ): string {
-  const header = `*Daftar Perawatan Mendesak — ${householdName || 'Jaga Barang'}*`;
-  const lines: string[] = [header, ''];
+  const lines: string[] = [`*Daftar Perawatan Mendesak — Jaga Barang*`, ''];
   items.forEach(({ schedule, asset }, idx) => {
     const status = getScheduleStatus(schedule.nextDueDate);
-    const loc = asset?.locationOrPlate ? ` (${asset.locationOrPlate})` : '';
     lines.push(
-      `${idx + 1}. *${schedule.title}* — ${asset?.name ?? 'Aset'}${loc}`,
+      `${idx + 1}. *${schedule.title}* — ${asset?.name ?? 'Aset'}`,
       `    Jatuh tempo: ${formatTanggalIndo(schedule.nextDueDate)} _(${status.badgeText}: ${status.relativeText})_`
     );
   });

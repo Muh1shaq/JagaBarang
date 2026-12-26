@@ -2,13 +2,18 @@ import { HouseholdMember } from '@/types';
 import { LocalStore, StoredUser } from '@/lib/repository/types';
 import { getTodayIso } from '@/lib/format';
 import { addDaysIso, addMonthsIso } from '@/lib/maintenance';
-import { simpleHash } from '@/lib/ids';
+import {
+  createInviteExpiryIso,
+  generateInviteCode,
+  simpleHash,
+} from '@/lib/ids';
 
 export const DEMO_EMAIL = 'budi@contoh.id';
 export const DEMO_PASSWORD = 'demo123';
 
 /**
- * Data contoh realistis Indonesia, dihitung relatif terhadap hari ini:
+ * Data contoh realistis Indonesia, dengan kode undangan kriptografis 20-karakter
+ * dan masa berlaku 48 jam:
  * 1. AC Kamar Utama — Cuci AC (Terlambat 3 hari)
  * 2. Toren Air Atap — Kuras Toren (Aman, 45 hari lagi)
  * 3. Honda Vario 160 — Ganti Oli Mesin (Segera, 4 hari lagi) & Pajak STNK Tahunan (Aman, 4 bulan lagi)
@@ -60,7 +65,8 @@ export function createDemoStore(todayIso = getTodayIso()): LocalStore {
       {
         id: householdId,
         name: 'Rumah Keluarga Pratama',
-        inviteCode: 'JAGA-7K9P',
+        inviteCode: generateInviteCode(),
+        inviteExpiresAt: createInviteExpiryIso(48),
         ownerId: 'usr-budi',
         createdAt: addMonthsIso(todayIso, -8),
         members,
@@ -77,7 +83,7 @@ export function createDemoStore(todayIso = getTodayIso()): LocalStore {
         locationOrPlate: 'Kamar Tidur Utama',
         purchaseDate: addMonthsIso(todayIso, -16),
         warrantyExpiry: addMonthsIso(todayIso, 20),
-        notes: 'Langganan teknisi Pak Hendra (0857-1122-3344).',
+        notes: 'Langganan teknisi Pak Hendra.',
         isArchived: false,
       },
       {

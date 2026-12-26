@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
@@ -214,6 +215,17 @@ function MasukContent() {
             </div>
           )}
         </div>
+        {/* Tautan Kebijakan Privasi (UU PDP) */}
+        <p className="text-center text-xs text-slate-500">
+          Dengan menggunakan Jaga Barang, Anda menyetujui{' '}
+          <Link
+            href="/privasi"
+            className="font-semibold text-teal-700 hover:underline"
+          >
+            Kebijakan Privasi & Pelindungan Data (UU PDP)
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );
